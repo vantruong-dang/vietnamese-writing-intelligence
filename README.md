@@ -7,7 +7,7 @@
 [![PyPI](https://img.shields.io/pypi/v/vietnamese-writing-intelligence.svg?style=flat-square&logo=python)](https://pypi.org/project/vietnamese-writing-intelligence/)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/vantruong-dang/vietnamese-writing-intelligence/ci.yml?branch=main&style=flat-square&logo=github)](https://github.com/vantruong-dang/vietnamese-writing-intelligence/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![Rust: 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![Rust: 1.99+](https://img.shields.io/badge/rust-1.99%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Python: 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg?style=flat-square&logo=python)](https://www.python.org)
 
 ---

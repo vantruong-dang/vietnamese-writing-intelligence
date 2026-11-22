@@ -668,7 +668,7 @@ pub fn place_vietnamese_tone_decree20(word: &str, tone: u8) -> String {
     let vowel_indices: Vec<usize> = chars
         .iter()
         .enumerate()
-        .filter(|(_, &c)| is_vietnamese_vowel(c))
+        .filter(|&(_, &c)| is_vietnamese_vowel(c))
         .map(|(idx, _)| idx)
         .collect();
 

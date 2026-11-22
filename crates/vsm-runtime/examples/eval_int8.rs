@@ -14,19 +14,19 @@ fn decode(labels: &[u8]) -> Vec<(usize, usize, u8)> {
     let mut current = 0u8;
     for (index, label) in labels.iter().copied().enumerate() {
         if label != current {
-            if current != 0 {
-                if let Some(start) = start {
-                    spans.push((start, index, current));
-                }
+            if current != 0
+                && let Some(start) = start
+            {
+                spans.push((start, index, current));
             }
             start = if label != 0 { Some(index) } else { None };
             current = label;
         }
     }
-    if current != 0 {
-        if let Some(start) = start {
-            spans.push((start, labels.len(), current));
-        }
+    if current != 0
+        && let Some(start) = start
+    {
+        spans.push((start, labels.len(), current));
     }
     spans
 }

@@ -11,7 +11,8 @@ resolver = "2"
 
 [workspace.package]
 version = "0.3.2"
-edition = "2021"
+edition = "2024"
+rust-version = "1.99"
 authors = ["Van-Truong Dang <vantruong-dang@users.noreply.github.com>"]
 license = "MIT"
 repository = "https://github.com/vantruong-dang/vietnamese-writing-intelligence"
@@ -19,3 +20,17 @@ homepage = "https://github.com/vantruong-dang/vietnamese-writing-intelligence"
 readme = "README.md"
 keywords = ["vietnamese", "nlp", "tokenization", "viterbi", "linter"]
 categories = ["text-processing", "command-line-utilities"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Giữ custom section `target_features` cho wasm-bindgen. Nếu strip cả symbols,
+# wasm-bindgen không phát hiện được SIMD/bulk-memory đã bật.
+[profile.release.package.vsm-wasm]
+strip = "debuginfo"
+
+[profile.release.package.vwi-wasm]
+strip = "debuginfo"

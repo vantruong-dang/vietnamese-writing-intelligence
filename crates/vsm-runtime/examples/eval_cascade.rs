@@ -255,14 +255,13 @@ fn main() {
                 )
                 .expect("write trace");
             }
-            if let (Some(clean_segment), Some(expected)) = (clean_segment, expected.as_ref()) {
-                if matching
+            if let (Some(clean_segment), Some(expected)) = (clean_segment, expected.as_ref())
+                && matching
                     .iter()
                     .any(|(_, _, suggestion)| normalize(suggestion) == *expected)
-                {
-                    let _ = clean_segment;
-                    suggestion_correct += 1;
-                }
+            {
+                let _ = clean_segment;
+                suggestion_correct += 1;
             }
         }
     }

@@ -1557,10 +1557,10 @@ fn metric_4_breakdown_by_category() {
         let findings = run_audit(case);
         if is_flagged(&findings) {
             entry.1 += 1;
-            if let Some(expected) = case.expected_fix {
-                if fix_is_correct(case, expected) {
-                    entry.2 += 1;
-                }
+            if let Some(expected) = case.expected_fix
+                && fix_is_correct(case, expected)
+            {
+                entry.2 += 1;
             }
         }
     }

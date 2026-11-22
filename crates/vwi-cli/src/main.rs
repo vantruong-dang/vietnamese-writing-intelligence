@@ -217,16 +217,16 @@ fn main() -> Result<()> {
                 }
             }
 
-            if let Some(threshold) = fail_under {
-                if report.score < threshold {
-                    eprintln!(
-                        "\n{} Điểm bài viết ({}) thấp hơn ngưỡng cho phép ({})!",
-                        "CI FAILED:".red().bold(),
-                        report.score.to_string().yellow().bold(),
-                        threshold.to_string().cyan().bold()
-                    );
-                    std::process::exit(1);
-                }
+            if let Some(threshold) = fail_under
+                && report.score < threshold
+            {
+                eprintln!(
+                    "\n{} Điểm bài viết ({}) thấp hơn ngưỡng cho phép ({})!",
+                    "CI FAILED:".red().bold(),
+                    report.score.to_string().yellow().bold(),
+                    threshold.to_string().cyan().bold()
+                );
+                std::process::exit(1);
             }
         }
 
@@ -297,16 +297,16 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
 
-            if let Some(threshold) = fail_under {
-                if report.score < threshold {
-                    eprintln!(
-                        "\n{} Điểm bài viết ({}) thấp hơn ngưỡng cho phép ({})!",
-                        "AUDIT FAILED:".red().bold(),
-                        report.score.to_string().yellow().bold(),
-                        threshold.to_string().cyan().bold()
-                    );
-                    std::process::exit(1);
-                }
+            if let Some(threshold) = fail_under
+                && report.score < threshold
+            {
+                eprintln!(
+                    "\n{} Điểm bài viết ({}) thấp hơn ngưỡng cho phép ({})!",
+                    "AUDIT FAILED:".red().bold(),
+                    report.score.to_string().yellow().bold(),
+                    threshold.to_string().cyan().bold()
+                );
+                std::process::exit(1);
             }
         }
 
@@ -560,15 +560,15 @@ fn start_local_web_server(port: u16) -> Result<()> {
             .find(|h| h.field.equiv("sec-fetch-site"))
             .map(|h| h.value.as_str());
 
-        if let Some(site) = sec_fetch_site {
-            if site.eq_ignore_ascii_case("cross-site") {
-                let res = with_security_headers(
-                    Response::from_string("403 Forbidden: Cross-site request rejected")
-                        .with_status_code(403),
-                );
-                let _ = request.respond(res);
-                continue;
-            }
+        if let Some(site) = sec_fetch_site
+            && site.eq_ignore_ascii_case("cross-site")
+        {
+            let res = with_security_headers(
+                Response::from_string("403 Forbidden: Cross-site request rejected")
+                    .with_status_code(403),
+            );
+            let _ = request.respond(res);
+            continue;
         }
 
         let method = request.method().as_str().to_string();

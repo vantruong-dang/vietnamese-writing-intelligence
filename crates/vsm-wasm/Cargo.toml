@@ -2,6 +2,7 @@
 name = "vsm-wasm"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -14,3 +15,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 vsm-runtime = { path = "../vsm-runtime" }
 wasm-bindgen = "0.2"
+
+# Rust >= 1.82 bật bulk-memory mặc định cho wasm32; binaryen 117 (wasm-pack
+# 0.15) cần bật feature tường minh mới validate được output.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--all-features"]

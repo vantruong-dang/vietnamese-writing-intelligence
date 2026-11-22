@@ -47,6 +47,9 @@ pub const CONTEXT_SPELLCHECK_RULE_ID: &str = "CONTEXT_SPELLING_ERROR";
 pub const DEFAULT_MIN_ABS: f32 = -3.0;
 pub const DEFAULT_MARGIN: f32 = 8.0;
 
+/// Hàm chấm điểm ngữ cảnh: `(prev, word, next) -> (score, observed_sides)`.
+type ContextScorer = fn(Option<&str>, &str, Option<&str>) -> (f32, usize);
+
 /// Điểm ngữ cảnh = trung bình log P trên các phía **có bigram thật**.
 /// Trả về (score, observed_sides). observed_sides == 0 → không đủ tin cậy.
 fn ctx_score(prev: Option<&str>, word: &str, next: Option<&str>) -> (f32, usize) {
@@ -127,7 +130,7 @@ fn evaluate_with(
     text: &str,
     min_abs: f32,
     margin: f32,
-    scorer: fn(Option<&str>, &str, Option<&str>) -> (f32, usize),
+    scorer: ContextScorer,
 ) -> Vec<Finding> {
     let normalized = normalize_nfc(text);
     let words = word_spans(&normalized);
