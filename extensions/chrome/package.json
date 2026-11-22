@@ -1,0 +1,9 @@
+{
+  "name": "vwi-chrome-extension",
+  "private": true,
+  "type": "module",
+  "description": "ESM marker cho các module popup/side panel và test Node. Không đóng gói vào zip.",
+  "scripts": {
+    "test": "node --test tests/context-hints-parity.test.mjs"
+  }
+}

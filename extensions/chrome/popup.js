@@ -1,4 +1,11 @@
 import init, { WasmAuditor } from './wasm/vwi_wasm.js';
+import { mountContextHintsController } from './context-hints-controller.js';
+import {
+  clearRenderedContextHints,
+  diagnosticsToFindings,
+  renderResultsList,
+  splitTextByBytes,
+} from './results-view.js';
 
 let auditor = null;
 let debounceTimer = null;
@@ -11,6 +18,11 @@ let displayMode = localStorage.getItem(DISPLAY_MODE_KEY) || 'friendly'; // 'frie
 let lastReport = null;
 let lastRawText = '';
 let lastDurationMs = '0.0';
+let lastRegister = 'general';
+
+// Gợi ý ngữ cảnh (Beta): mặc định tắt. Chỉ render khi controller bật.
+let contextHintsController = null;
+let lastContextHints = [];
 
 // Bản đồ tên luật thân thiện tiếng Việt cho người dùng phổ thông
 const RULE_LABELS_VI = {
@@ -93,6 +105,7 @@ const scoreValue = document.getElementById('scoreValue');
 const metaInfo = document.getElementById('metaInfo');
 const findingsContainer = document.getElementById('findingsContainer');
 const emptyNotice = document.getElementById('emptyNotice');
+const toggleContextHints = document.getElementById('toggleContextHints');
 
 // --------------------------------------------------------------------------
 // TIỆN ÍCH CHỐNG TREO UI (Side Panel)
@@ -265,12 +278,80 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', () => resetTransientUi());
 
+// --------------------------------------------------------------------------
+// GỢI Ý NGỮ CẢNH (BETA): check_text theo từng chunk <= 512 byte
+// --------------------------------------------------------------------------
+const yieldToUi = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function fetchContextHints(text, { shouldContinue } = {}) {
+  if (!auditor) return [];
+  const canContinue = typeof shouldContinue === 'function' ? shouldContinue : () => true;
+  const diagnostics = [];
+
+  // Nhường một nhịp để kết quả symbolic (v0.3.2) paint trước khi chạy cascade.
+  await yieldToUi();
+
+  for (const chunk of splitTextByBytes(text, 512)) {
+    if (!canContinue()) return [];
+    let parsed = [];
+    try {
+      // Lưu ý: wasm-bindgen nhận boolean, không nhận object { enableContextHints }.
+      parsed = JSON.parse(auditor.check_text(chunk.text, true));
+    } catch (err) {
+      console.debug('[VWI] check_text lỗi:', err);
+      return [];
+    }
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item?.source !== 'context_hint') continue;
+        diagnostics.push({
+          ...item,
+          start: Number(item.start) + chunk.startByte,
+          end: Number(item.end) + chunk.startByte,
+        });
+      }
+    }
+    await yieldToUi();
+  }
+
+  return diagnostics;
+}
+
 // 2. KHỞI TẠO WASM & NẠP DRAFT TỰ ĐỘNG
 async function initApp() {
   try {
     await init();
     auditor = new WasmAuditor();
     console.log("VWI WASM Engine đã sẵn sàng!");
+
+    // Nạp toggle trước khi audit để lần render đầu tiên dùng đúng trạng thái.
+    try {
+      contextHintsController = await mountContextHintsController({
+        toggleEl: toggleContextHints,
+        getCurrentText: () => txtInput.value,
+        fetchHints: fetchContextHints,
+        onHints: (hints, text) => {
+          if (!contextHintsController?.isEnabled() || text !== lastRawText || !lastReport) {
+            return;
+          }
+          lastContextHints = diagnosticsToFindings(hints, text, lastReport.findings || []);
+          renderReport(lastReport, lastRawText, lastDurationMs, lastRegister, { pulse: false });
+        },
+        onClear: () => {
+          lastContextHints = [];
+          clearRenderedContextHints(findingsContainer);
+          if (lastReport) {
+            renderReport(lastReport, lastRawText, lastDurationMs, lastRegister, { pulse: false });
+          }
+        },
+        onError: (err) => {
+          console.debug('[VWI] Gợi ý ngữ cảnh lỗi:', err);
+          showToast('Không chạy được Gợi ý ngữ cảnh (Beta).', 'warn');
+        },
+      });
+    } catch (err) {
+      console.debug('[VWI] Không khởi tạo được toggle gợi ý ngữ cảnh:', err);
+    }
 
     // Cập nhật nút chế độ hiển thị
     updateModeButtonUI();
@@ -377,12 +458,21 @@ function executeAudit(rawText) {
   lastReport = report;
   lastRawText = rawText;
   lastDurationMs = durationMs;
+  lastRegister = currentRegister;
+  lastContextHints = [];
 
   renderReport(report, rawText, durationMs, currentRegister);
+
+  // Chỉ khi opt-in mới chạy cascade; khi tắt, đường đi giống hệt v0.3.2.
+  if (contextHintsController?.isEnabled()) {
+    contextHintsController.refresh(rawText).catch((err) => {
+      console.debug('[VWI] Làm mới gợi ý ngữ cảnh lỗi:', err);
+    });
+  }
 }
 
 // 6. HIỂN THỊ KẾT QUẢ RA GIAO DIỆN & HIỆU ỨNG NHÁY SÁNG
-function renderReport(report, text, durationMs, currentRegister) {
+function renderReport(report, text, durationMs, currentRegister, options = {}) {
   if (emptyNotice) emptyNotice.style.display = 'none';
   resultsBox.style.display = 'flex';
 
@@ -395,9 +485,11 @@ function renderReport(report, text, durationMs, currentRegister) {
   // Hiệu ứng nháy sáng Visual Feedback khi cập nhật
   if (scoreCard) {
     scoreCard.classList.remove('results-stale');
-    scoreCard.classList.remove('pulse-updated');
-    void scoreCard.offsetWidth; // Trigger reflow để kích hoạt lại CSS animation
-    scoreCard.classList.add('pulse-updated');
+    if (options.pulse !== false) {
+      scoreCard.classList.remove('pulse-updated');
+      void scoreCard.offsetWidth; // Trigger reflow để kích hoạt lại CSS animation
+      scoreCard.classList.add('pulse-updated');
+    }
   }
 
   // Hiển thị Điểm
@@ -421,16 +513,35 @@ function renderReport(report, text, durationMs, currentRegister) {
   };
   const regKey = currentRegister || (registerSelect ? registerSelect.value : 'general');
   const regLabel = regMap[regKey] || 'Báo chí';
-  metaInfo.innerText = `${report.word_count} từ | Ngữ vực: ${regLabel} | ${report.findings.length} góp ý`;
+  const hintFindings = contextHintsController?.isEnabled() ? lastContextHints : [];
+  const hintCount = hintFindings.length;
+  const hintMeta = hintCount > 0 ? ` · ${hintCount} gợi ý ngữ cảnh` : '';
+  metaInfo.innerText = `${report.word_count} từ | Ngữ vực: ${regLabel} | ${report.findings.length} góp ý${hintMeta}`;
 
   // Danh sách lỗi
-  if (report.findings.length === 0) {
+  if (report.findings.length === 0 && hintCount === 0) {
     findingsContainer.innerHTML = `
       <div class="clean-alert">
         <span>✅</span>
         <span>Văn bản thuần Việt chuẩn mực! Không phát hiện lỗi cấu trúc hay sáo ngữ.</span>
       </div>
     `;
+    return;
+  }
+
+  if (report.findings.length === 0) {
+    // Không có lỗi symbolic nhưng có gợi ý ngữ cảnh: vẫn phải hiển thị section xanh.
+    findingsContainer.innerHTML = `
+      <div class="clean-alert">
+        <span>✅</span>
+        <span>Không phát hiện lỗi chính tả chuẩn. Xem gợi ý ngữ cảnh bên dưới.</span>
+      </div>
+    `;
+    renderResultsList(findingsContainer, hintFindings, {
+      enableContextHints: true,
+      text,
+      append: true,
+    });
     return;
   }
 
@@ -517,6 +628,15 @@ function renderReport(report, text, durationMs, currentRegister) {
   });
 
   findingsContainer.innerHTML = html;
+
+  // Section Gợi ý ngữ cảnh (xanh) tách biệt, chỉ khi opt-in.
+  if (hintCount > 0) {
+    renderResultsList(findingsContainer, hintFindings, {
+      enableContextHints: true,
+      text,
+      append: true,
+    });
+  }
 }
 
 // 7. SỰ KIỆN CLICK VÀO THẺ LỖI ĐỂ TỰ ĐỘNG NHẢY ĐẾN VÀ BÔI ĐEN (AUTO-NAVIGATE & HIGHLIGHT)

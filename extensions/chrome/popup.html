@@ -306,6 +306,85 @@
     .finding-card.advisory {
       border-left-color: #3b82f6;
     }
+    .finding-card.context-hint {
+      background: #eff6ff;
+      border-left-color: #2563eb;
+    }
+    .finding-card.context-hint:hover {
+      background: #dbeafe;
+    }
+    .finding-card.context-hint .snippet-text {
+      color: #1d4ed8;
+    }
+    .context-hints-divider {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 4px 0 2px;
+      padding-top: 8px;
+      border-top: 1px dashed #93c5fd;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #1d4ed8;
+    }
+    .context-hints-note {
+      font-size: 10px;
+      font-weight: 500;
+      color: #64748b;
+      white-space: nowrap;
+    }
+    .context-hints-toggle {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      background: #f8fbff;
+      cursor: pointer;
+      user-select: none;
+    }
+    .context-hints-toggle input {
+      margin-top: 2px;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--primary);
+      flex: none;
+      cursor: pointer;
+    }
+    .context-hints-toggle-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .context-hints-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e3a8a;
+    }
+    .beta-pill {
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+      background: #dbeafe;
+      color: #1e40af;
+      border: 1px solid #93c5fd;
+      border-radius: 999px;
+      padding: 1px 6px;
+    }
+    .context-hints-hint {
+      font-size: 11px;
+      line-height: 1.35;
+      color: #64748b;
+    }
     .finding-card.critical {
       border-left-color: #b91c1c;
     }
@@ -563,6 +642,14 @@
             <option value="technical">💻 Kỹ thuật / Công nghệ</option>
           </select>
         </div>
+
+        <label class="context-hints-toggle" for="toggleContextHints" title="Bật mô hình ngữ cảnh 96/4 (Beta). Khi tắt, VWI chạy đúng như v0.3.2.">
+          <input type="checkbox" id="toggleContextHints">
+          <span class="context-hints-toggle-text">
+            <span class="context-hints-title">Gợi ý ngữ cảnh <span class="beta-pill">Beta</span></span>
+            <span class="context-hints-hint">Dùng mô hình ngữ cảnh; có thể báo nhầm. Tắt để kiểm tra chuẩn v0.3.2.</span>
+          </span>
+        </label>
 
         <div class="input-wrapper">
           <textarea id="txtInput" placeholder="Nhập hoặc dán đoạn văn bản cần kiểm tra..."></textarea>
