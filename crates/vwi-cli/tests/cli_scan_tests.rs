@@ -450,3 +450,48 @@ fn scan_line_by_line_keeps_context_hints() {
         issue["source"] == "context_hint" && issue["severity"] == "advisory" && issue["raw"] == "dó"
     }));
 }
+
+#[test]
+fn check_leading_whitespace_and_short_symbols_do_not_hang() {
+    for input in ["   [   ", " [", "\t(", "  Từ dó"] {
+        let output = run(&["check", "-t", input, "-f", "json"]);
+        assert!(
+            matches!(output.status.code(), Some(0) | Some(1)),
+            "Unexpected exit for {input:?}: {:?}",
+            output.status
+        );
+    }
+}
+
+#[test]
+fn scan_tsv_short_symbols_and_leading_whitespace() {
+    let project = TempProject::new("tsv_short_symbols");
+    project.file(
+        "cadcraft.tsv",
+        "[\n]\n(\n)\n...\n   [   \n\t(\n[]\n()\nNhà trường tạo điều kiện cho các em thỏa mãn nhu cầu học tập.",
+    );
+
+    let output = run(&["scan", project.path().to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[cfg(feature = "cascade")]
+#[test]
+fn scan_tsv_short_symbols_with_context_hints() {
+    let project = TempProject::new("tsv_short_symbols_hints");
+    project.file(
+        "cadcraft.tsv",
+        "[\n]\n(\n)\n...\n   [   \n\t(\n[]\n()\nNhà trường tạo điều kiện cho các em thỏa mãn nhu cầu học tập.",
+    );
+
+    let output = run(&[
+        "scan",
+        project.path().to_str().unwrap(),
+        "--context-hints",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}

@@ -871,7 +871,7 @@ fn analyze_context_hints(
     let mut output = Vec::new();
     for chunk in split_text_chunks(unit, MAX_CHUNK_BYTES) {
         let slice = &unit[chunk.start..chunk.end];
-        if slice.trim().is_empty() {
+        if slice.trim().is_empty() || !slice.chars().any(char::is_alphabetic) {
             continue;
         }
 

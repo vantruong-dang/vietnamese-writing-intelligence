@@ -233,7 +233,7 @@ pub fn tokenize_viterbi(raw_text: &str) -> Vec<TokenSpan> {
                     pos: None,
                 });
             }
-            if node.prev_node_byte == node.start_byte && node.start_byte == 0 {
+            if node.prev_node_byte >= curr_idx {
                 break;
             }
             curr_idx = node.prev_node_byte;
@@ -337,6 +337,34 @@ mod tests {
         for tok in &tokens {
             let extracted: String = text_chars[tok.start..tok.end].iter().collect();
             assert_eq!(tok.text, extracted, "Lệch tọa độ token: {:?}", tok);
+        }
+    }
+
+    #[test]
+    fn test_viterbi_leading_whitespace_and_short_symbols_terminate() {
+        for input in [" [", " [ ", "   [   ", "\t(", "\n...", "  Từ dó ta đi xét"] {
+            let tokens = tokenize_viterbi(input);
+            assert!(!tokens.is_empty(), "Expected tokens for {input:?}");
+        }
+
+        let bracket = tokenize_viterbi("   [   ");
+        assert_eq!(bracket.len(), 1);
+        assert_eq!(bracket[0].text, "[");
+        assert_eq!((bracket[0].start, bracket[0].end), (3, 4));
+
+        let phrase = tokenize_viterbi("  Từ dó ta đi xét");
+        assert_eq!(phrase[0].text, "Từ");
+        assert_eq!((phrase[0].start, phrase[0].end), (2, 4));
+        assert_eq!(phrase[1].text, "dó");
+        assert_eq!((phrase[1].start, phrase[1].end), (5, 7));
+    }
+
+    #[test]
+    fn test_audit_document_leading_whitespace_short_symbols_no_hang() {
+        let auditor = crate::Auditor::default();
+        for input in [" [", " [ ", "   [   ", "\t(", "\n...", "  Từ dó ta đi xét"] {
+            let report = auditor.audit_document(input);
+            assert!(report.score <= 100.0);
         }
     }
 }
