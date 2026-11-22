@@ -682,6 +682,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny_http",
+ "vsm-runtime",
  "vwi-core",
 ]
 

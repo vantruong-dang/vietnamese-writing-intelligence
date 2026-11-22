@@ -1,4 +1,5 @@
 mod mcp;
+mod scan;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -26,11 +27,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Kiểm toán nhanh lỗi cú pháp, sáo ngữ AI, văn dịch tiếng Anh và ngữ pháp Đề - Thuyết
+    /// Kiểm toán văn bản hoặc quét file/thư mục (alias: scan, lint)
+    #[command(
+        visible_aliases = ["scan", "lint"],
+        long_about = "Kiểm toán một văn bản hoặc quét file/thư mục.\n\n\
+            - Một file/--text: in báo cáo đầy đủ như trước.\n\
+            - Nhiều đường dẫn, thư mục, --stdin, --ext hoặc --context-hints: chế độ scan\n\
+              (mỗi dòng file:line:col, exit 1 nếu có lỗi Major/Critical).\n\n\
+            Ví dụ:\n\
+              vwi scan docs/ --ext md,txt\n\
+              vwi scan drafts/bao-cao.md --context-hints\n\
+              vwi scan src/ --ext py,rs,ts --format json\n\
+              Get-Content note.md -Raw | vwi scan --stdin"
+    )]
     Check {
-        /// Đường dẫn tới file văn bản truyền trực tiếp (hoặc dùng --file / --text)
-        #[arg(value_name = "FILE")]
-        pos_file: Option<PathBuf>,
+        /// File hoặc thư mục cần kiểm tra (có thể truyền nhiều)
+        #[arg(value_name = "PATH")]
+        paths: Vec<PathBuf>,
 
         /// Đường dẫn tới file văn bản (hoặc dùng '-' để đọc từ STDIN)
         #[arg(short = 'i', long)]
@@ -40,7 +53,19 @@ enum Commands {
         #[arg(short, long)]
         text: Option<String>,
 
-        /// Định dạng xuất báo cáo (terminal, json, markdown)
+        /// Đọc văn bản từ STDIN (chế độ scan)
+        #[arg(long, default_value_t = false)]
+        stdin: bool,
+
+        /// Bật Gợi ý ngữ cảnh (Beta); mặc định tắt, cần build với --features cascade
+        #[arg(long = "context-hints", alias = "enable-context-hints", default_value_t = false)]
+        context_hints: bool,
+
+        /// Chỉ quét các đuôi file khi duyệt thư mục (ví dụ: md,txt,rs)
+        #[arg(long, value_delimiter = ',', value_name = "EXT")]
+        ext: Vec<String>,
+
+        /// Định dạng xuất báo cáo (terminal/text, json, markdown)
         #[arg(short, long, value_enum, default_value_t = OutputFormat::Terminal)]
         format: OutputFormat,
 
@@ -128,6 +153,7 @@ enum Commands {
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Debug)]
 enum OutputFormat {
+    #[value(alias = "text")]
     Terminal,
     Json,
     Markdown,
@@ -183,19 +209,64 @@ fn read_input_text(
 }
 
 fn main() -> Result<()> {
+    let invoked_as_scan = std::env::args()
+        .nth(1)
+        .is_some_and(|argument| argument == "scan" || argument == "lint");
     let cli = Cli::parse();
 
     match cli.command {
         Commands::Check {
-            pos_file,
+            paths,
             file,
             text,
+            stdin,
+            context_hints,
+            ext,
             format,
             fail_under,
             major_only,
             register,
         } => {
-            let raw_text = read_input_text(pos_file, file, text)?;
+            let scan_mode = invoked_as_scan
+                || stdin
+                || context_hints
+                || !ext.is_empty()
+                || paths.len() > 1
+                || file.as_ref().is_some_and(|path| path.is_dir())
+                || paths.iter().any(|path| path.is_dir());
+
+            if scan_mode {
+                if matches!(format, OutputFormat::Markdown) {
+                    eprintln!("Lỗi: chế độ scan chỉ hỗ trợ --format text hoặc json.");
+                    std::process::exit(2);
+                }
+                if fail_under.is_some() {
+                    eprintln!(
+                        "Cảnh báo: --fail-under chỉ áp dụng cho chế độ báo cáo một văn bản; \
+                         chế độ scan dùng exit code theo lỗi."
+                    );
+                }
+                let request = scan::ScanRequest {
+                    paths,
+                    file,
+                    text,
+                    stdin,
+                    context_hints,
+                    json: matches!(format, OutputFormat::Json),
+                    extensions: ext,
+                    register: register.into(),
+                    major_only,
+                };
+                match scan::run(request) {
+                    Ok(code) => std::process::exit(code),
+                    Err(message) => {
+                        eprintln!("Lỗi: {message}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+
+            let raw_text = read_input_text(paths.first().cloned(), file, text)?;
 
             let mut config = AuditorConfig::default();
             config.set_register(register.into());

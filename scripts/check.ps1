@@ -39,6 +39,8 @@ $pytest = if (Test-Path ".venv/Scripts/python.exe") {
 }
 
 Invoke-Step "cargo test --workspace --all-targets" "cargo test --workspace --all-targets"
+# CLI scan + Gợi ý ngữ cảnh (Beta) chỉ có trong feature cascade.
+Invoke-Step "cargo test -p vwi-cli --features cascade" "cargo test -p vwi-cli --features cascade"
 # Feature context-lm nam ngoai default, phai test rieng (dung fixture khi thieu data that).
 Invoke-Step "cargo test -p vwi-core --features context-lm --lib" "cargo test -p vwi-core --features context-lm --lib"
 Invoke-Step "pytest -q" "$pytest -q"
