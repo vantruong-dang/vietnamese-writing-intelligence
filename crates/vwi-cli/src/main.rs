@@ -32,12 +32,14 @@ enum Commands {
         visible_aliases = ["scan", "lint"],
         long_about = "Kiểm toán một văn bản hoặc quét file/thư mục.\n\n\
             - Một file/--text: in báo cáo đầy đủ như trước.\n\
-            - Nhiều đường dẫn, thư mục, --stdin, --ext hoặc --context-hints: chế độ scan\n\
+            - Nhiều đường dẫn, thư mục, --stdin, --ext, --context-hints, --line-by-line\n\
+              hoặc --ignore-terms: chế độ scan\n\
               (mỗi dòng file:line:col, exit 1 nếu có lỗi Major/Critical).\n\n\
             Ví dụ:\n\
               vwi scan docs/ --ext md,txt\n\
               vwi scan drafts/bao-cao.md --context-hints\n\
               vwi scan src/ --ext py,rs,ts --format json\n\
+              vwi scan vi.tsv --line-by-line --ignore-terms \"Layer,Block,Hatch\"\n\
               Get-Content note.md -Raw | vwi scan --stdin"
     )]
     Check {
@@ -60,6 +62,18 @@ enum Commands {
         /// Bật Gợi ý ngữ cảnh (Beta); mặc định tắt, cần build với --features cascade
         #[arg(long = "context-hints", alias = "enable-context-hints", default_value_t = false)]
         context_hints: bool,
+
+        /// Phân tích từng dòng độc lập (phù hợp .tsv / danh sách)
+        #[arg(long, default_value_t = false)]
+        line_by_line: bool,
+
+        /// Bỏ qua các thuật ngữ/từ chỉ định (phân tách bằng dấu phẩy)
+        #[arg(long = "ignore-terms", value_delimiter = ',', value_name = "TERM")]
+        ignore_terms: Vec<String>,
+
+        /// File danh sách thuật ngữ cần bỏ qua (mỗi dòng một từ, # để comment)
+        #[arg(long = "ignore-terms-file", value_name = "FILE")]
+        ignore_terms_file: Option<PathBuf>,
 
         /// Chỉ quét các đuôi file khi duyệt thư mục (ví dụ: md,txt,rs)
         #[arg(long, value_delimiter = ',', value_name = "EXT")]
@@ -221,6 +235,9 @@ fn main() -> Result<()> {
             text,
             stdin,
             context_hints,
+            line_by_line,
+            ignore_terms,
+            ignore_terms_file,
             ext,
             format,
             fail_under,
@@ -230,6 +247,9 @@ fn main() -> Result<()> {
             let scan_mode = invoked_as_scan
                 || stdin
                 || context_hints
+                || line_by_line
+                || !ignore_terms.is_empty()
+                || ignore_terms_file.is_some()
                 || !ext.is_empty()
                 || paths.len() > 1
                 || file.as_ref().is_some_and(|path| path.is_dir())
@@ -252,6 +272,9 @@ fn main() -> Result<()> {
                     text,
                     stdin,
                     context_hints,
+                    line_by_line,
+                    ignore_terms,
+                    ignore_terms_file,
                     json: matches!(format, OutputFormat::Json),
                     extensions: ext,
                     register: register.into(),

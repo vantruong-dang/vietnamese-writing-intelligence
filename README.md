@@ -104,7 +104,7 @@ vwi tokenize "Mẹ mua một chiếc bàn là mới để là quần áo cho h�
 # Kết quả: [Mẹ] [mua] [một] [chiếc] [bàn là] [mới] [để] [là] [quần áo] [cho] [học sinh] [học] [bài] [.]
 
 # 5. Quét toàn bộ tài liệu trong dự án (alias: scan / lint)
-vwi scan README.md docs/ --ext md,txt
+vwi scan README.md docs/ --ext md,txt --ignore-terms "Layer,Block,Hatch"
 
 # 6. Bật Gợi ý ngữ cảnh (Beta) cho một bản nháp (cần build --features cascade)
 vwi scan drafts/bao-cao.md --context-hints

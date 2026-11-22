@@ -94,6 +94,9 @@ pub struct ScanRequest {
     pub text: Option<String>,
     pub stdin: bool,
     pub context_hints: bool,
+    pub line_by_line: bool,
+    pub ignore_terms: Vec<String>,
+    pub ignore_terms_file: Option<PathBuf>,
     pub json: bool,
     pub extensions: Vec<String>,
     pub register: Register,
@@ -154,6 +157,24 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
         return Err("Cần cung cấp ít nhất một file/thư mục, --text hoặc --stdin.".to_string());
     }
 
+    let mut ignore_terms = normalize_terms(&request.ignore_terms);
+    if let Some(path) = request.ignore_terms_file.as_deref() {
+        let content = fs::read_to_string(path).map_err(|error| {
+            format!(
+                "Không đọc được file ignore-terms {}: {error}",
+                path.display()
+            )
+        })?;
+        let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+        for line in content.lines() {
+            let term = line.trim();
+            if term.is_empty() || term.starts_with('#') {
+                continue;
+            }
+            ignore_terms.insert(term.to_lowercase());
+        }
+    }
+
     let mut config = AuditorConfig::default();
     config.set_register(request.register);
     if request.major_only {
@@ -199,6 +220,8 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
             "<stdin>",
             &buffer,
             hints_active,
+            request.line_by_line,
+            &ignore_terms,
             cascade.as_ref(),
         ));
     }
@@ -212,6 +235,8 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
             "<text>",
             text,
             hints_active,
+            request.line_by_line,
+            &ignore_terms,
             cascade.as_ref(),
         ));
     }
@@ -220,11 +245,14 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
         match fs::read_to_string(&file.path) {
             Ok(content) => {
                 checked += 1;
+                let line_by_line = request.line_by_line || is_tabular_path(&file.path);
                 issues.extend(analyze_source(
                     &auditor,
                     &file.path.to_string_lossy(),
                     &content,
                     hints_active,
+                    line_by_line,
+                    &ignore_terms,
                     cascade.as_ref(),
                 ));
             }
@@ -318,6 +346,18 @@ fn normalize_extensions(raw: &[String]) -> HashSet<String> {
         })
         .filter(|extension| !extension.is_empty())
         .collect()
+}
+
+/// File bảng/danh sách: mỗi dòng là một bản ghi độc lập (tránh ghép từ qua dòng).
+fn is_tabular_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "tsv" | "csv" | "psv"
+            )
+        })
 }
 
 fn should_include_file(path: &Path, extensions: &HashSet<String>) -> bool {
@@ -426,77 +466,387 @@ fn collect_dir(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct AnalysisUnit<'a> {
+    base_offset: usize,
+    slice: &'a str,
+}
+
+/// Tách văn bản thành đơn vị phân tích độc lập, giữ nguyên byte offset gốc:
+/// - `line_by_line`: mỗi dòng (bỏ `\n`/`\r` cuối dòng).
+/// - mặc định: mỗi đoạn, cắt tại run >= 2 newline (`\n\n`, `\r\n\r\n`) để
+///   không ghép từ cuối đoạn trước với đầu đoạn sau.
+fn build_analysis_units(text: &str, line_by_line: bool) -> Vec<AnalysisUnit<'_>> {
+    let mut units = Vec::new();
+    if text.is_empty() {
+        return units;
+    }
+
+    if line_by_line {
+        let mut base_offset = 0usize;
+        for raw_line in text.split_inclusive('\n') {
+            let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if !line.trim().is_empty() {
+                units.push(AnalysisUnit {
+                    base_offset,
+                    slice: line,
+                });
+            }
+            base_offset += raw_line.len();
+        }
+        return units;
+    }
+
+    let bytes = text.as_bytes();
+    let mut unit_start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'\n' {
+            let mut end = index + 1;
+            let mut newlines = 1usize;
+            while end < bytes.len() {
+                match bytes[end] {
+                    b'\r' => end += 1,
+                    b'\n' => {
+                        newlines += 1;
+                        end += 1;
+                    }
+                    _ => break,
+                }
+            }
+            if newlines >= 2 {
+                if index > unit_start && !text[unit_start..index].trim().is_empty() {
+                    units.push(AnalysisUnit {
+                        base_offset: unit_start,
+                        slice: &text[unit_start..index],
+                    });
+                }
+                unit_start = end;
+                index = end;
+                continue;
+            }
+        }
+        index += 1;
+    }
+
+    if unit_start < text.len() && !text[unit_start..].trim().is_empty() {
+        units.push(AnalysisUnit {
+            base_offset: unit_start,
+            slice: &text[unit_start..],
+        });
+    }
+
+    units
+}
+
+fn find_byte(bytes: &[u8], start: usize, needle: u8) -> Option<usize> {
+    bytes
+        .iter()
+        .enumerate()
+        .skip(start)
+        .find(|(_, byte)| **byte == needle)
+        .map(|(index, _)| index)
+}
+
+/// Vị trí byte của placeholder: `{...}`, `<...>`, `%s`, `%1$s`, `$1`, `${...}`.
+fn placeholder_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' => {
+                if let Some(end) = find_byte(bytes, index + 1, b'}')
+                    && !bytes[index + 1..end].contains(&b'\n')
+                {
+                    ranges.push((index, end + 1));
+                    index = end + 1;
+                    continue;
+                }
+            }
+            b'<' => {
+                if let Some(end) = find_byte(bytes, index + 1, b'>')
+                    && end > index + 1
+                    && end - index <= 120
+                    && !bytes[index + 1..end].contains(&b'\n')
+                {
+                    ranges.push((index, end + 1));
+                    index = end + 1;
+                    continue;
+                }
+            }
+            b'%' => {
+                let mut end = index + 1;
+                while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'$') {
+                    end += 1;
+                }
+                if end < bytes.len() && (bytes[end].is_ascii_alphabetic() || bytes[end] == b'%') {
+                    ranges.push((index, end + 1));
+                    index = end + 1;
+                    continue;
+                }
+            }
+            b'$' if index + 1 < bytes.len() => {
+                if bytes[index + 1] == b'{' {
+                    if let Some(end) = find_byte(bytes, index + 2, b'}') {
+                        ranges.push((index, end + 1));
+                        index = end + 1;
+                        continue;
+                    }
+                } else if bytes[index + 1].is_ascii_digit() {
+                    let mut end = index + 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    if end - (index + 1) <= 2 {
+                        ranges.push((index, end));
+                        index = end;
+                        continue;
+                    }
+                } else if bytes[index + 1].is_ascii_alphabetic() || bytes[index + 1] == b'_' {
+                    let mut end = index + 1;
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                    {
+                        end += 1;
+                    }
+                    ranges.push((index, end));
+                    index = end;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    ranges
+}
+
+fn normalize_terms(raw: &[String]) -> HashSet<String> {
+    raw.iter()
+        .map(|term| term.trim().to_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect()
+}
+
+fn find_term_ranges(text: &str, terms: &HashSet<String>) -> Vec<(usize, usize)> {
+    if terms.is_empty() {
+        return Vec::new();
+    }
+
+    let haystack = text.to_ascii_lowercase();
+    let haystack_bytes = haystack.as_bytes();
+    let mut ranges = Vec::new();
+    for term in terms {
+        let needle = term.as_bytes();
+        if needle.is_empty() || needle.len() > haystack_bytes.len() {
+            continue;
+        }
+        let mut index = 0usize;
+        while index + needle.len() <= haystack_bytes.len() {
+            if haystack_bytes[index..index + needle.len()].eq_ignore_ascii_case(needle) {
+                ranges.push((index, index + needle.len()));
+                index += needle.len();
+            } else {
+                index += 1;
+            }
+        }
+    }
+    ranges
+}
+
+fn overlaps_any(start: usize, end: usize, ranges: &[(usize, usize)]) -> bool {
+    ranges
+        .iter()
+        .any(|(range_start, range_end)| start < *range_end && *range_start < end)
+}
+
+fn is_placeholder_token(token: &str) -> bool {
+    let token = token.trim();
+    if token.is_empty() {
+        return false;
+    }
+    (token.starts_with('{') && token.ends_with('}'))
+        || (token.starts_with('<') && token.ends_with('>'))
+        || (token.starts_with('%') && token.len() >= 2)
+        || (token.starts_with('$') && token.len() >= 2)
+}
+
+fn prefix_is_placeholder_only(
+    unit: &str,
+    start: usize,
+    placeholder_ranges: &[(usize, usize)],
+) -> bool {
+    let line_start = unit[..start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    if start <= line_start {
+        return false;
+    }
+
+    let mut bytes = unit.as_bytes()[line_start..start].to_vec();
+    for &(range_start, range_end) in placeholder_ranges {
+        let from = range_start.max(line_start);
+        let to = range_end.min(start);
+        if from < to {
+            for byte in &mut bytes[from - line_start..to - line_start] {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).trim().is_empty()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn should_suppress_issue(
+    unit: &str,
+    start: usize,
+    end: usize,
+    raw: &str,
+    rule_id: &str,
+    placeholder_ranges: &[(usize, usize)],
+    term_ranges: &[(usize, usize)],
+    ignore_terms: &HashSet<String>,
+) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || is_placeholder_token(trimmed) {
+        return true;
+    }
+    if overlaps_any(start, end, placeholder_ranges) || overlaps_any(start, end, term_ranges) {
+        return true;
+    }
+    if ignore_terms.contains(&trimmed.to_lowercase()) {
+        return true;
+    }
+    // `{command}`/`%s` ở đầu dòng không phải chữ đầu câu thật.
+    if rule_id == "SENTENCE_CAPITALIZATION"
+        && prefix_is_placeholder_only(unit, start, placeholder_ranges)
+    {
+        return true;
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
 fn analyze_source(
     auditor: &Auditor,
     label: &str,
-    content: &str,
+    raw_content: &str,
     enable_context_hints: bool,
+    line_by_line: bool,
+    ignore_terms: &HashSet<String>,
     cascade: Option<&CascadeRuntime>,
 ) -> Vec<IssueReport> {
     // Bỏ BOM UTF-8 khi phân tích (mô hình ngữ cảnh rất nhạy với ký tự đầu file),
     // nhưng cộng lại 3 byte vào offset xuất ra để khớp vị trí byte trong file gốc.
-    let (content, byte_bias) = match content.strip_prefix('\u{feff}') {
+    let (content, byte_bias) = match raw_content.strip_prefix('\u{feff}') {
         Some(stripped) => (stripped, '\u{feff}'.len_utf8()),
-        None => (content, 0),
+        None => (raw_content, 0),
     };
 
+    let units = build_analysis_units(content, line_by_line);
     let mut issues = Vec::new();
 
-    for finding in auditor.audit(content) {
-        let Some(suggestion) = finding.suggestion.as_deref() else {
-            continue;
-        };
-        if suggestion.is_empty() {
-            continue;
+    for unit in &units {
+        let placeholders = placeholder_ranges(unit.slice);
+        let term_ranges = find_term_ranges(unit.slice, ignore_terms);
+
+        for finding in auditor.audit(unit.slice) {
+            let Some(suggestion) = finding.suggestion.as_deref() else {
+                continue;
+            };
+            if suggestion.is_empty() {
+                continue;
+            }
+
+            let raw = if finding.matched_span.is_empty() {
+                unit.slice
+                    .chars()
+                    .skip(finding.start)
+                    .take(finding.end.saturating_sub(finding.start))
+                    .collect::<String>()
+            } else {
+                finding.matched_span.clone()
+            };
+            if raw == suggestion {
+                continue;
+            }
+
+            let start = code_point_to_byte(unit.slice, finding.start);
+            let end = code_point_to_byte(unit.slice, finding.end);
+            if start >= end || end > unit.slice.len() {
+                continue;
+            }
+            if should_suppress_issue(
+                unit.slice,
+                start,
+                end,
+                &raw,
+                &finding.pattern_id,
+                &placeholders,
+                &term_ranges,
+                ignore_terms,
+            ) {
+                continue;
+            }
+
+            let (line, column) = byte_offset_to_line_col(content, unit.base_offset + start);
+            let severity = match Severity::parse(&finding.severity) {
+                Severity::Critical | Severity::Major => "error",
+                _ => "advisory",
+            };
+
+            issues.push(IssueReport {
+                file: label.to_string(),
+                line,
+                column,
+                start: byte_bias + unit.base_offset + start,
+                end: byte_bias + unit.base_offset + end,
+                raw,
+                suggestion: suggestion.to_string(),
+                source: "symbolic".to_string(),
+                severity: severity.to_string(),
+            });
         }
-
-        let raw = if finding.matched_span.is_empty() {
-            content
-                .chars()
-                .skip(finding.start)
-                .take(finding.end.saturating_sub(finding.start))
-                .collect::<String>()
-        } else {
-            finding.matched_span.clone()
-        };
-        if raw == suggestion {
-            continue;
-        }
-
-        let start = code_point_to_byte(content, finding.start);
-        let end = code_point_to_byte(content, finding.end);
-        if start >= end || end > content.len() {
-            continue;
-        }
-
-        let (line, column) = byte_offset_to_line_col(content, start);
-        let severity = match Severity::parse(&finding.severity) {
-            Severity::Critical | Severity::Major => "error",
-            _ => "advisory",
-        };
-
-        issues.push(IssueReport {
-            file: label.to_string(),
-            line,
-            column,
-            start: start + byte_bias,
-            end: end + byte_bias,
-            raw,
-            suggestion: suggestion.to_string(),
-            source: "symbolic".to_string(),
-            severity: severity.to_string(),
-        });
     }
 
     #[cfg(feature = "cascade")]
     if enable_context_hints && let Some(runtime) = cascade {
-        for hint in analyze_context_hints(content, &issues, runtime) {
-            issues.push(IssueReport {
-                file: label.to_string(),
-                start: hint.start + byte_bias,
-                end: hint.end + byte_bias,
-                ..hint
-            });
+        for unit in &units {
+            let placeholders = placeholder_ranges(unit.slice);
+            let term_ranges = find_term_ranges(unit.slice, ignore_terms);
+            for (local_start, local_end, raw, suggestion) in analyze_context_hints(
+                unit.slice,
+                runtime,
+                &placeholders,
+                &term_ranges,
+                ignore_terms,
+            ) {
+                let global_start = byte_bias + unit.base_offset + local_start;
+                let global_end = byte_bias + unit.base_offset + local_end;
+                if issues
+                    .iter()
+                    .any(|existing| existing.start < global_end && global_start < existing.end)
+                {
+                    continue;
+                }
+
+                let (line, column) =
+                    byte_offset_to_line_col(content, unit.base_offset + local_start);
+                issues.push(IssueReport {
+                    file: label.to_string(),
+                    line,
+                    column,
+                    start: global_start,
+                    end: global_end,
+                    raw,
+                    suggestion,
+                    source: "context_hint".to_string(),
+                    severity: "advisory".to_string(),
+                });
+            }
         }
     }
 
@@ -508,17 +858,19 @@ fn analyze_source(
 
 #[cfg(feature = "cascade")]
 fn analyze_context_hints(
-    content: &str,
-    symbolic: &[IssueReport],
+    unit: &str,
     runtime: &CascadeRuntime,
-) -> Vec<IssueReport> {
+    placeholder_ranges: &[(usize, usize)],
+    term_ranges: &[(usize, usize)],
+    ignore_terms: &HashSet<String>,
+) -> Vec<(usize, usize, String, String)> {
     let Some(scorer) = runtime.scorer.as_ref() else {
         return Vec::new();
     };
 
-    let mut issues = Vec::new();
-    for chunk in split_text_chunks(content, MAX_CHUNK_BYTES) {
-        let slice = &content[chunk.start..chunk.end];
+    let mut output = Vec::new();
+    for chunk in split_text_chunks(unit, MAX_CHUNK_BYTES) {
+        let slice = &unit[chunk.start..chunk.end];
         if slice.trim().is_empty() {
             continue;
         }
@@ -553,40 +905,35 @@ fn analyze_context_hints(
             let start = chunk.start + diagnostic.start;
             let end = chunk.start + diagnostic.end;
             if start >= end
-                || end > content.len()
-                || !content.is_char_boundary(start)
-                || !content.is_char_boundary(end)
-            {
-                continue;
-            }
-            if symbolic
-                .iter()
-                .any(|existing| existing.start < end && start < existing.end)
+                || end > unit.len()
+                || !unit.is_char_boundary(start)
+                || !unit.is_char_boundary(end)
             {
                 continue;
             }
 
-            let raw = content[start..end].to_string();
+            let raw = unit[start..end].to_string();
             if raw == diagnostic.suggestion || diagnostic.suggestion.is_empty() {
                 continue;
             }
-
-            let (line, column) = byte_offset_to_line_col(content, start);
-            issues.push(IssueReport {
-                file: String::new(),
-                line,
-                column,
+            if should_suppress_issue(
+                unit,
                 start,
                 end,
-                raw,
-                suggestion: diagnostic.suggestion,
-                source: "context_hint".to_string(),
-                severity: "advisory".to_string(),
-            });
+                &raw,
+                "",
+                placeholder_ranges,
+                term_ranges,
+                ignore_terms,
+            ) {
+                continue;
+            }
+
+            output.push((start, end, raw, diagnostic.suggestion));
         }
     }
 
-    issues
+    output
 }
 
 fn code_point_to_byte(text: &str, code_point_index: usize) -> usize {
@@ -766,5 +1113,55 @@ mod tests {
         let extensions = normalize_extensions(&[".MD".to_string(), "Txt".to_string()]);
         assert!(extensions.contains("md"));
         assert!(extensions.contains("txt"));
+    }
+
+    #[test]
+    fn analysis_units_split_paragraphs_but_not_single_newlines() {
+        let units = build_analysis_units("A\nB\n\nC\r\n\r\nD", false);
+        let slices: Vec<&str> = units.iter().map(|unit| unit.slice).collect();
+        assert_eq!(slices, vec!["A\nB", "C\r", "D"]);
+    }
+
+    #[test]
+    fn analysis_units_line_mode_preserves_base_offsets() {
+        let text = "A\nB\r\n\nC";
+        let units = build_analysis_units(text, true);
+        let slices: Vec<&str> = units.iter().map(|unit| unit.slice).collect();
+        assert_eq!(slices, vec!["A", "B", "C"]);
+        assert_eq!(units[0].base_offset, 0);
+        assert_eq!(units[1].base_offset, 2);
+        assert_eq!(units[2].base_offset, 6);
+    }
+
+    #[test]
+    fn placeholder_ranges_cover_common_forms() {
+        let text = "{command} %s $1 ${name} <tag> 50%";
+        let slices: Vec<&str> = placeholder_ranges(text)
+            .iter()
+            .map(|(start, end)| &text[*start..*end])
+            .collect();
+        assert_eq!(slices, vec!["{command}", "%s", "$1", "${name}", "<tag>"]);
+    }
+
+    #[test]
+    fn term_ranges_match_ascii_case_insensitively() {
+        let terms: HashSet<String> = ["layer", "block"]
+            .iter()
+            .map(|term| (*term).to_string())
+            .collect();
+        let text = "Layer và BLOCK";
+        let mut ranges = find_term_ranges(text, &terms);
+        ranges.sort();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[ranges[0].0..ranges[0].1], "Layer");
+        assert_eq!(&text[ranges[1].0..ranges[1].1], "BLOCK");
+    }
+
+    #[test]
+    fn placeholder_prefix_is_detected() {
+        let text = "{command} là lệnh.";
+        let ranges = placeholder_ranges(text);
+        let start = text.find("là").unwrap();
+        assert!(prefix_is_placeholder_only(text, start, &ranges));
     }
 }

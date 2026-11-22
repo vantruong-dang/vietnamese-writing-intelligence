@@ -39,7 +39,8 @@ vwi mcp
 ## Quét file/thư mục cho mọi dự án (`scan`)
 
 `check` có alias `scan` và `lint`. Khi truyền nhiều đường dẫn, một thư mục,
-`--stdin`, `--ext` hoặc `--context-hints`, CLI chuyển sang chế độ quét:
+`--stdin`, `--ext`, `--context-hints`, `--line-by-line` hoặc `--ignore-terms`,
+CLI chuyển sang chế độ quét:
 
 ```bash
 # Quét toàn bộ tài liệu markdown/text trong dự án
@@ -51,9 +52,28 @@ vwi scan src/ --ext py,rs,ts --format json
 # Bật Gợi ý ngữ cảnh (Beta) cho một bản nháp
 vwi scan drafts/bao-cao.md --context-hints
 
+# File dịch .tsv / danh sách thuật ngữ: mỗi dòng độc lập + bỏ qua thuật ngữ CAD
+vwi scan vi.tsv --ignore-terms "Layer,Block,Hatch,Viewport,Osnap"
+
+# Hoặc trích cột tiếng Việt rồi đưa qua stdin
+Get-Content vi.tsv -Encoding utf8 | ForEach-Object { ($_ -split "`t")[-1] } | vwi scan --stdin --line-by-line
+
 # Đọc từ stdin (PowerShell 7 / UTF-8 pipe)
 Get-Content note.md -Raw | vwi scan --stdin
 ```
+
+### Chống dương tính giả khi quét tài liệu kỹ thuật
+
+- **Ranh giới đoạn:** mặc định mỗi đoạn được phân tích độc lập, cắt tại run
+  `\n\n` / `\r\n\r\n`, nên từ cuối đoạn trước không bị ghép với từ đầu đoạn sau.
+- **`--line-by-line`:** mỗi dòng là một đơn vị độc lập. `.tsv`, `.csv`, `.psv`
+  tự bật chế độ này kể cả khi không truyền cờ.
+- **Placeholder:** `{command}`, `%s`, `%d`, `$1`, `${name}`, `<tag>` được bỏ qua
+  khi xét viết hoa đầu câu/cụm, không bị báo nhầm là chữ đầu câu.
+- **`--ignore-terms "Layer,Block,Hatch"`:** bỏ qua thuật ngữ/từ chỉ định (không
+  phân biệt hoa/thường với thuật ngữ ASCII). Có thể lặp cờ nhiều lần.
+- **`--ignore-terms-file terms.txt`:** đọc danh sách từ loại trừ, mỗi dòng một
+  từ; dòng bắt đầu bằng `#` là comment.
 
 Mặc định khi quét thư mục:
 

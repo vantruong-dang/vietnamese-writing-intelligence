@@ -309,3 +309,144 @@ fn scan_bom_offsets_are_shifted_by_three_bytes() {
 
     assert_eq!(hint_start(&bom), hint_start(&no_bom) + 3);
 }
+
+#[test]
+fn scan_paragraph_break_does_not_join_words() {
+    let project = TempProject::new("paragraph");
+    project.file("note.txt", "Chung\n\nTâm hình học");
+
+    let output = run(&["scan", project.path().to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_line_by_line_does_not_join_lines() {
+    let project = TempProject::new("line_by_line");
+    project.file("note.txt", "Chung\nTâm hình học");
+
+    let output = run(&[
+        "scan",
+        project.path().to_str().unwrap(),
+        "--line-by-line",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_tsv_uses_line_mode_by_default() {
+    let project = TempProject::new("tsv");
+    project.file("table.tsv", "Chung\tgiải thích\nTâm hình học\tgiải thích");
+
+    let output = run(&["scan", project.path().to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_line_by_line_keeps_line_numbers() {
+    let project = TempProject::new("line_numbers");
+    project.file("note.txt", &format!("{CLEAN}\n{DIRTY}"));
+
+    let output = run(&[
+        "scan",
+        project.path().to_str().unwrap(),
+        "--line-by-line",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+
+    let value = json(&output);
+    let issue = value["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|issue| issue["raw"] == "dduowjc")
+        .expect("phải có lỗi dduowjc");
+    assert_eq!(issue["line"], 2);
+}
+
+#[test]
+fn scan_placeholders_are_ignored() {
+    let project = TempProject::new("placeholders");
+    project.file(
+        "note.txt",
+        "{command} là lệnh.\n{alias} là bí danh.\n%s là placeholder.\n$1 là tham số.\n<tag> là thẻ.",
+    );
+
+    let output = run(&["scan", project.path().to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_ignore_terms_suppresses_technical_term() {
+    let project = TempProject::new("ignore_terms");
+    let terms = project.file("terms.txt", "# CAD\nlayer\n");
+
+    let without = run(&["scan", "--text", "layer là một lớp.", "--format", "json"]);
+    assert!(without.status.success());
+    assert!(!json(&without)["issues"].as_array().unwrap().is_empty());
+
+    let with_term = run(&[
+        "scan",
+        "--text",
+        "layer là một lớp.",
+        "--ignore-terms",
+        "layer",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(with_term.status.code(), Some(0));
+    assert_eq!(json(&with_term)["issues"].as_array().unwrap().len(), 0);
+
+    let with_file = run(&[
+        "scan",
+        "--text",
+        "layer là một lớp.",
+        "--ignore-terms-file",
+        terms.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(with_file.status.code(), Some(0));
+    assert_eq!(json(&with_file)["issues"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn scan_missing_ignore_terms_file_exits_two() {
+    let project = TempProject::new("missing_terms");
+    let missing = project.path().join("missing.txt");
+
+    let output = run(&[
+        "scan",
+        "--text",
+        "layer là một lớp.",
+        "--ignore-terms-file",
+        missing.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[cfg(feature = "cascade")]
+#[test]
+fn scan_line_by_line_keeps_context_hints() {
+    let output = run(&[
+        "scan",
+        "--text",
+        "Từ dó ta đi xét 2 trường hợp sau :",
+        "--line-by-line",
+        "--context-hints",
+        "--format",
+        "json",
+    ]);
+
+    let value = json(&output);
+    assert!(value["issues"].as_array().unwrap().iter().any(|issue| {
+        issue["source"] == "context_hint" && issue["severity"] == "advisory" && issue["raw"] == "dó"
+    }));
+}
