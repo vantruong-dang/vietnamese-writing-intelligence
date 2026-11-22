@@ -1,20 +1,34 @@
 // VWI Background Service Worker - Quản lý Context Menu và Side Panel
 
 function createMenu() {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: "vwi_audit_selection",
-      title: "Sửa lỗi gõ tiếng Việt với VWI",
-      contexts: ["selection"]
+  if (!chrome?.contextMenus) return;
+  try {
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime?.lastError;
+      chrome.contextMenus.create(
+        {
+          id: "vwi_audit_selection",
+          title: "Sửa lỗi gõ tiếng Việt với VWI",
+          contexts: ["selection"]
+        },
+        () => {
+          const err = chrome.runtime?.lastError;
+          if (err && !String(err.message || "").includes("duplicate id")) {
+            console.warn("[VWI] contextMenus.create:", err.message);
+          }
+        }
+      );
     });
-  });
+  } catch (err) {
+    console.warn("[VWI] contextMenus error:", err);
+  }
 }
 
 // Đăng ký menu và mở trang Chào mừng khi cài đặt lần đầu
 chrome.runtime.onInstalled.addListener((details) => {
   createMenu();
   if (details.reason === "install") {
-    chrome.tabs.create({ url: "welcome.html" });
+    chrome.tabs.create({ url: "welcome.html" })?.catch?.(() => {});
   }
 });
 chrome.runtime.onStartup.addListener(createMenu);

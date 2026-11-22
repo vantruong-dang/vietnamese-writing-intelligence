@@ -127,6 +127,7 @@ export async function mountContextHintsController(deps) {
   return {
     isEnabled: () => enabled,
     refresh: run,
+    cancel: invalidate,
     clear,
     destroy() {
       destroyed = true;

@@ -331,7 +331,12 @@ async function initApp() {
         getCurrentText: () => txtInput.value,
         fetchHints: fetchContextHints,
         onHints: (hints, text) => {
-          if (!contextHintsController?.isEnabled() || text !== lastRawText || !lastReport) {
+          if (
+            !contextHintsController?.isEnabled() ||
+            text !== txtInput.value ||
+            text !== lastRawText ||
+            !lastReport
+          ) {
             return;
           }
           lastContextHints = diagnosticsToFindings(hints, text, lastReport.findings || []);
@@ -377,10 +382,51 @@ async function initApp() {
 }
 initApp();
 
+function resetWorkspaceState({ clearInput = false } = {}) {
+  clearTimeout(debounceTimer);
+  debounceTimer = null;
+
+  if (clearInput && txtInput) {
+    txtInput.value = '';
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  }
+
+  lastReport = null;
+  lastRawText = '';
+  lastDurationMs = '0.0';
+  lastContextHints = [];
+
+  contextHintsController?.clear();
+  clearRenderedContextHints(findingsContainer);
+  if (findingsContainer) {
+    findingsContainer.innerHTML = '';
+  }
+
+  if (resultsBox) {
+    resultsBox.style.display = 'none';
+  }
+  if (emptyNotice && window.innerWidth >= 850) {
+    emptyNotice.style.display = 'block';
+  }
+  if (syncStatus) {
+    syncStatus.className = 'status-tag status-fresh';
+    syncStatus.innerText = '• Sẵn sàng';
+  }
+  if (scoreCard) {
+    scoreCard.classList.remove('results-stale');
+  }
+}
+
 // 3. LIVE AUTO-CHECK (DEBOUNCE 350MS) & ĐỔI TRẠNG THÁI THỊ GIÁC
 txtInput.addEventListener('input', (e) => {
   const text = e.target.value;
   localStorage.setItem(DRAFT_STORAGE_KEY, text);
+  contextHintsController?.cancel();
+
+  if (!text.trim()) {
+    resetWorkspaceState({ clearInput: false });
+    return;
+  }
 
   // Đổi trạng thái sang màu vàng (Đang nhập) + làm mờ bảng điểm
   if (syncStatus) {
@@ -394,28 +440,24 @@ txtInput.addEventListener('input', (e) => {
   // Hẹn giờ tự động chạy sau 350ms ngừng gõ
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
-    if (text.trim()) {
-      executeAudit(text);
+    const latestText = txtInput.value;
+    if (latestText.trim()) {
+      executeAudit(latestText);
     } else {
-      resultsBox.style.display = 'none';
-      if (emptyNotice && window.innerWidth >= 850) {
-        emptyNotice.style.display = 'block';
-      }
-      if (syncStatus) {
-        syncStatus.className = 'status-tag status-fresh';
-        syncStatus.innerText = '• Sẵn sàng';
-      }
-      if (scoreCard) {
-        scoreCard.classList.remove('results-stale');
-      }
+      resetWorkspaceState({ clearInput: false });
     }
   }, 350);
 });
 
 // 4. NÚT KIỂM TRA THỦ CÔNG & NÚT CHUYỂN ĐỔI CHẾ ĐỘ HIỂN THỊ
 btnAudit.addEventListener('click', () => {
-  const text = txtInput.value.trim();
-  if (!text) return;
+  const text = txtInput.value;
+  if (!text.trim()) {
+    resetWorkspaceState({ clearInput: false });
+    return;
+  }
+  clearTimeout(debounceTimer);
+  debounceTimer = null;
   executeAudit(text);
 });
 
@@ -427,8 +469,10 @@ if (registerSelect) {
   }
   registerSelect.addEventListener('change', () => {
     localStorage.setItem(REGISTER_STORAGE_KEY, registerSelect.value);
-    const text = txtInput.value.trim();
-    if (text) {
+    const text = txtInput.value;
+    if (text.trim()) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
       executeAudit(text);
     }
   });
@@ -440,7 +484,7 @@ if (btnToggleMode) {
     localStorage.setItem(DISPLAY_MODE_KEY, displayMode);
     updateModeButtonUI();
     if (lastReport && lastRawText) {
-      renderReport(lastReport, lastRawText, lastDurationMs);
+      renderReport(lastReport, lastRawText, lastDurationMs, lastRegister, { pulse: false });
     }
   });
 }
@@ -463,6 +507,8 @@ function executeAudit(rawText) {
 
   renderReport(report, rawText, durationMs, currentRegister);
 
+  // Hủy lượt hint đang chạy trước đó (kể cả khi toggle đang tắt) trước khi refresh mới.
+  contextHintsController?.cancel();
   // Chỉ khi opt-in mới chạy cascade; khi tắt, đường đi giống hệt v0.3.2.
   if (contextHintsController?.isEnabled()) {
     contextHintsController.refresh(rawText).catch((err) => {
@@ -732,19 +778,7 @@ btnGetSelection.addEventListener('click', () =>
 
 // 9. XÓA NỘI DUNG
 btnClear.addEventListener('click', () => {
-  txtInput.value = '';
-  localStorage.removeItem(DRAFT_STORAGE_KEY);
-  resultsBox.style.display = 'none';
-  if (emptyNotice && window.innerWidth >= 850) {
-    emptyNotice.style.display = 'block';
-  }
-  if (syncStatus) {
-    syncStatus.className = 'status-tag status-fresh';
-    syncStatus.innerText = '• Sẵn sàng';
-  }
-  if (scoreCard) {
-    scoreCard.classList.remove('results-stale');
-  }
+  resetWorkspaceState({ clearInput: true });
   txtInput.focus();
 });
 
