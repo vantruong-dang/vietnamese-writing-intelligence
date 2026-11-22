@@ -291,13 +291,17 @@ fn main() -> Result<()> {
 
             let raw_text = read_input_text(paths.first().cloned(), file, text)?;
 
-            let mut config = AuditorConfig::default();
-            config.set_register(register.into());
-            if major_only {
-                config.set_min_severity(Severity::Major);
-            }
-            let auditor = Auditor::with_config(config);
-            let report = auditor.audit_document(&raw_text);
+            let report = if !scan::has_valid_word_candidate(&raw_text) {
+                vwi_core::AuditReport::calculate(&raw_text, Vec::new(), 0, 0.0)
+            } else {
+                let mut config = AuditorConfig::default();
+                config.set_register(register.into());
+                if major_only {
+                    config.set_min_severity(Severity::Major);
+                }
+                let auditor = Auditor::with_config(config);
+                auditor.audit_document(&raw_text)
+            };
 
             match format {
                 OutputFormat::Json => {

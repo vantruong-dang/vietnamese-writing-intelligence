@@ -221,6 +221,7 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
             &buffer,
             hints_active,
             request.line_by_line,
+            request.major_only,
             &ignore_terms,
             cascade.as_ref(),
         ));
@@ -236,6 +237,7 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
             text,
             hints_active,
             request.line_by_line,
+            request.major_only,
             &ignore_terms,
             cascade.as_ref(),
         ));
@@ -252,6 +254,7 @@ pub fn run(request: ScanRequest) -> Result<i32, String> {
                     &content,
                     hints_active,
                     line_by_line,
+                    request.major_only,
                     &ignore_terms,
                     cascade.as_ref(),
                 ));
@@ -729,6 +732,13 @@ fn should_suppress_issue(
     false
 }
 
+/// Fast-path `< 1ms`: bỏ qua chuỗi chỉ gồm dấu ngoặc/ký hiệu/số trước khi chạm tới
+/// Viterbi segmenter, Auditor hay neural cascade.
+#[inline]
+pub(crate) fn has_valid_word_candidate(slice: &str) -> bool {
+    slice.chars().any(char::is_alphabetic)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_source(
     auditor: &Auditor,
@@ -736,6 +746,7 @@ fn analyze_source(
     raw_content: &str,
     enable_context_hints: bool,
     line_by_line: bool,
+    major_only: bool,
     ignore_terms: &HashSet<String>,
     cascade: Option<&CascadeRuntime>,
 ) -> Vec<IssueReport> {
@@ -750,6 +761,9 @@ fn analyze_source(
     let mut issues = Vec::new();
 
     for unit in &units {
+        if !has_valid_word_candidate(unit.slice) {
+            continue;
+        }
         let placeholders = placeholder_ranges(unit.slice);
         let term_ranges = find_term_ranges(unit.slice, ignore_terms);
 
@@ -815,6 +829,9 @@ fn analyze_source(
     #[cfg(feature = "cascade")]
     if enable_context_hints && let Some(runtime) = cascade {
         for unit in &units {
+            if !has_valid_word_candidate(unit.slice) {
+                continue;
+            }
             let placeholders = placeholder_ranges(unit.slice);
             let term_ranges = find_term_ranges(unit.slice, ignore_terms);
             for (local_start, local_end, raw, suggestion) in analyze_context_hints(
@@ -853,7 +870,299 @@ fn analyze_source(
     #[cfg(not(feature = "cascade"))]
     let _ = (enable_context_hints, cascade);
 
+    if !major_only {
+        append_style_consistency_issues(
+            &units,
+            byte_bias,
+            content,
+            label,
+            ignore_terms,
+            &mut issues,
+        );
+    }
+
     issues
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum StyleFamily {
+    TonePlacement,
+    IySpelling,
+}
+
+#[derive(Debug, Clone)]
+struct StyleOccurrence {
+    unit_idx: usize,
+    rel_start: usize,
+    rel_end: usize,
+    raw: String,
+    suggestion: String,
+    family: StyleFamily,
+    variant_key: &'static str,
+}
+
+const TONE_STYLE_PAIRS: &[(&str, &str)] = &[
+    // -oa-
+    ("hoà", "hòa"),
+    ("hoá", "hóa"),
+    ("hoả", "hỏa"),
+    ("hoã", "hõa"),
+    ("hoạ", "họa"),
+    ("toà", "tòa"),
+    ("toá", "tóa"),
+    ("toả", "tỏa"),
+    ("toã", "tõa"),
+    ("toạ", "tọa"),
+    ("xoà", "xòa"),
+    ("xoá", "xóa"),
+    ("xoả", "xỏa"),
+    ("xoã", "xõa"),
+    ("xoạ", "xọa"),
+    ("loà", "lòa"),
+    ("loá", "lóa"),
+    ("loả", "lỏa"),
+    ("loã", "lõa"),
+    ("loạ", "lọa"),
+    ("oà", "òa"),
+    ("oá", "óa"),
+    ("oả", "ỏa"),
+    ("oã", "õa"),
+    ("oạ", "ọa"),
+    ("khoá", "khóa"),
+    ("khoả", "khỏa"),
+    ("thoả", "thỏa"),
+    ("choá", "chóa"),
+    ("ngoạ", "ngọa"),
+    ("doạ", "dọa"),
+    ("soá", "sóa"),
+    ("đoạ", "đọa"),
+    ("nhoà", "nhòa"),
+    // -oe-
+    ("nhoè", "nhòe"),
+    ("hoè", "hòe"),
+    ("khoẻ", "khỏe"),
+    ("khoé", "khóe"),
+    ("toé", "tóe"),
+    ("loè", "lòe"),
+    ("choè", "chòe"),
+    // -uy- (không gồm quỳ/quý/quỷ/quỹ/quỵ vì qu là phụ âm kép)
+    ("tuỳ", "tùy"),
+    ("tuý", "túy"),
+    ("tuỷ", "tủy"),
+    ("tuỹ", "tũy"),
+    ("tuỵ", "tụy"),
+    ("thuỳ", "thùy"),
+    ("thuý", "thúy"),
+    ("thuỷ", "thủy"),
+    ("thuỹ", "thũy"),
+    ("thuỵ", "thụy"),
+    ("huỷ", "hủy"),
+    ("luỹ", "lũy"),
+    ("nguỵ", "ngụy"),
+    ("uỷ", "ủy"),
+    ("uý", "úy"),
+    ("xuỳ", "xùy"),
+    ("xuý", "xúy"),
+    ("khuỵ", "khụy"),
+    ("ruỷ", "rủy"),
+];
+
+const IY_STYLE_PAIRS: &[(&str, &str)] = &[("tỉ", "tỷ"), ("kĩ", "kỹ"), ("mĩ", "mỹ")];
+
+fn classify_style_word(word_lower: &str) -> Option<(StyleFamily, &'static str, &'static str)> {
+    for &(old_form, new_form) in TONE_STYLE_PAIRS {
+        if word_lower == old_form {
+            return Some((StyleFamily::TonePlacement, "old", new_form));
+        }
+        if word_lower == new_form {
+            return Some((StyleFamily::TonePlacement, "new", old_form));
+        }
+    }
+    for &(i_form, y_form) in IY_STYLE_PAIRS {
+        if word_lower == i_form {
+            return Some((StyleFamily::IySpelling, "i", y_form));
+        }
+        if word_lower == y_form {
+            return Some((StyleFamily::IySpelling, "y", i_form));
+        }
+    }
+    None
+}
+
+fn preserve_case_like(original: &str, target_lower: &str) -> String {
+    let mut alpha = original.chars().filter(|c| c.is_alphabetic());
+    let has_alpha = alpha.next().is_some();
+    if has_alpha
+        && original
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .all(|c| c.is_uppercase())
+    {
+        return target_lower.to_uppercase();
+    }
+    if original.chars().next().is_some_and(|c| c.is_uppercase()) {
+        let mut target_chars = target_lower.chars();
+        if let Some(first) = target_chars.next() {
+            let mut out: String = first.to_uppercase().collect();
+            out.push_str(target_chars.as_str());
+            return out;
+        }
+    }
+    target_lower.to_string()
+}
+
+fn push_if_styled(
+    unit_idx: usize,
+    unit_slice: &str,
+    start: usize,
+    end: usize,
+    out: &mut Vec<StyleOccurrence>,
+) {
+    if start >= end || end > unit_slice.len() {
+        return;
+    }
+    let raw = &unit_slice[start..end];
+    let lower = vwi_core::normalize_nfc(raw).to_lowercase();
+    if let Some((family, variant_key, counterpart_lower)) = classify_style_word(&lower) {
+        out.push(StyleOccurrence {
+            unit_idx,
+            rel_start: start,
+            rel_end: end,
+            raw: raw.to_string(),
+            suggestion: preserve_case_like(raw, counterpart_lower),
+            family,
+            variant_key,
+        });
+    }
+}
+
+fn collect_style_occurrences(unit_idx: usize, unit_slice: &str) -> Vec<StyleOccurrence> {
+    let mut found = Vec::new();
+    let mut word_start: Option<usize> = None;
+
+    for (idx, ch) in unit_slice.char_indices() {
+        let is_word_char = ch.is_alphabetic() || matches!(ch, '\u{0300}'..='\u{036F}');
+        if is_word_char {
+            if word_start.is_none() {
+                word_start = Some(idx);
+            }
+        } else if let Some(start) = word_start.take() {
+            push_if_styled(unit_idx, unit_slice, start, idx, &mut found);
+        }
+    }
+
+    if let Some(start) = word_start.take() {
+        push_if_styled(unit_idx, unit_slice, start, unit_slice.len(), &mut found);
+    }
+
+    found
+}
+
+fn append_style_consistency_issues(
+    units: &[AnalysisUnit<'_>],
+    byte_bias: usize,
+    content: &str,
+    label: &str,
+    ignore_terms: &HashSet<String>,
+    existing_issues: &mut Vec<IssueReport>,
+) {
+    use std::collections::HashMap;
+
+    let mut kept_occurrences: Vec<StyleOccurrence> = Vec::new();
+    let mut counts: HashMap<(StyleFamily, &'static str), usize> = HashMap::new();
+    let mut family_variants: HashMap<StyleFamily, HashSet<&'static str>> = HashMap::new();
+
+    for (unit_idx, unit) in units.iter().enumerate() {
+        if !has_valid_word_candidate(unit.slice) {
+            continue;
+        }
+        let occs = collect_style_occurrences(unit_idx, unit.slice);
+        if occs.is_empty() {
+            continue;
+        }
+        let placeholders = placeholder_ranges(unit.slice);
+        let term_ranges = find_term_ranges(unit.slice, ignore_terms);
+
+        for occ in occs {
+            if should_suppress_issue(
+                unit.slice,
+                occ.rel_start,
+                occ.rel_end,
+                &occ.raw,
+                "STYLE_CONSISTENCY",
+                &placeholders,
+                &term_ranges,
+                ignore_terms,
+            ) {
+                continue;
+            }
+            *counts.entry((occ.family, occ.variant_key)).or_insert(0) += 1;
+            family_variants
+                .entry(occ.family)
+                .or_default()
+                .insert(occ.variant_key);
+            kept_occurrences.push(occ);
+        }
+    }
+
+    if kept_occurrences.is_empty() {
+        return;
+    }
+
+    let mut dominant: HashMap<StyleFamily, &'static str> = HashMap::new();
+    for (family, variants) in &family_variants {
+        if variants.len() < 2 {
+            continue;
+        }
+        let (first_key, second_key) = match family {
+            StyleFamily::TonePlacement => ("new", "old"),
+            StyleFamily::IySpelling => ("y", "i"),
+        };
+        let first_count = counts.get(&(*family, first_key)).copied().unwrap_or(0);
+        let second_count = counts.get(&(*family, second_key)).copied().unwrap_or(0);
+        let winner = if second_count > first_count {
+            second_key
+        } else {
+            first_key
+        };
+        dominant.insert(*family, winner);
+    }
+
+    if dominant.is_empty() {
+        return;
+    }
+
+    for occ in kept_occurrences {
+        let Some(&winner) = dominant.get(&occ.family) else {
+            continue;
+        };
+        if occ.variant_key == winner {
+            continue;
+        }
+
+        let unit = &units[occ.unit_idx];
+        let global_start = byte_bias + unit.base_offset + occ.rel_start;
+        let global_end = byte_bias + unit.base_offset + occ.rel_end;
+        if existing_issues
+            .iter()
+            .any(|existing| existing.start < global_end && global_start < existing.end)
+        {
+            continue;
+        }
+
+        let (line, column) = byte_offset_to_line_col(content, unit.base_offset + occ.rel_start);
+        existing_issues.push(IssueReport {
+            file: label.to_string(),
+            line,
+            column,
+            start: global_start,
+            end: global_end,
+            raw: occ.raw,
+            suggestion: occ.suggestion,
+            source: "consistency".to_string(),
+            severity: "advisory".to_string(),
+        });
+    }
 }
 
 #[cfg(feature = "cascade")]
@@ -1163,5 +1472,123 @@ mod tests {
         let ranges = placeholder_ranges(text);
         let start = text.find("là").unwrap();
         assert!(prefix_is_placeholder_only(text, start, &ranges));
+    }
+
+    fn make_units_for_test<'a>(text: &'a str, line_by_line: bool) -> (usize, &'a str, Vec<AnalysisUnit<'a>>) {
+        match text.strip_prefix('\u{feff}') {
+            Some(stripped) => ('\u{feff}'.len_utf8(), stripped, build_analysis_units(stripped, line_by_line)),
+            None => (0, text, build_analysis_units(text, line_by_line)),
+        }
+    }
+
+    #[test]
+    fn fast_path_short_symbols_under_1ms() {
+        let samples = [
+            "[",
+            "]",
+            "(",
+            ")",
+            "...",
+            "---",
+            "   [   ",
+            "\t( )",
+            "12345 / 67890",
+            "\u{FEFF} [ ] ",
+        ];
+
+        for sample in samples {
+            let start_t = std::time::Instant::now();
+            let has_candidate = has_valid_word_candidate(sample);
+            let elapsed = start_t.elapsed();
+
+            assert!(!has_candidate, "Expected fast-path skip for {sample:?}");
+            assert!(
+                elapsed.as_micros() < 1_000,
+                "Fast-path for {sample:?} took {elapsed:?} (>= 1ms)"
+            );
+        }
+    }
+
+    #[test]
+    fn consistency_detects_mixed_tone_and_iy_in_same_sentence() {
+        let content = "Hoà nhập cộng đồng nhưng vẫn giữ tinh thần hòa bình và tỉ mỉ, kỹ lưỡng.";
+        let (byte_bias, body, units) = make_units_for_test(content, true);
+        let ignore = HashSet::new();
+        let mut issues = Vec::new();
+
+        append_style_consistency_issues(&units, byte_bias, body, "sample.tsv", &ignore, &mut issues);
+
+        let raws: Vec<&str> = issues.iter().map(|i| i.raw.as_str()).collect();
+        assert!(raws.contains(&"Hoà"), "Expected 'Hoà' flagged, got {raws:?}");
+        assert!(raws.contains(&"tỉ"), "Expected 'tỉ' flagged, got {raws:?}");
+        for item in &issues {
+            assert_eq!(item.source, "consistency");
+            assert_eq!(item.severity, "advisory");
+            assert_eq!(item.line, 1);
+            assert_eq!(&content[item.start..item.end], item.raw);
+        }
+    }
+
+    #[test]
+    fn consistency_detects_cross_line_drift_for_tone_and_iy_pairs() {
+        let content = "\
+Bản vẽ hòa hợp với mặt bằng tổng thể.\n\
+Kiểm tra kỹ thuật và thẩm mỹ công trình, tùy chỉnh lớp.\n\
+Tuỳ chọn tỉ lệ và thẩm mĩ bản vẽ.\n";
+
+        let (byte_bias, body, units) = make_units_for_test(content, true);
+        let ignore = HashSet::new();
+        let mut issues = Vec::new();
+
+        append_style_consistency_issues(
+            &units,
+            byte_bias,
+            body,
+            "cadcraft_vi.tsv",
+            &ignore,
+            &mut issues,
+        );
+
+        let line3_issues: Vec<&IssueReport> = issues.iter().filter(|i| i.line == 3).collect();
+        let line3_raws: Vec<&str> = line3_issues.iter().map(|i| i.raw.as_str()).collect();
+        assert_eq!(line3_raws, vec!["Tuỳ", "tỉ", "mĩ"]);
+        assert_eq!(line3_issues[0].suggestion, "Tùy");
+        assert_eq!(line3_issues[1].suggestion, "tỷ");
+        assert_eq!(line3_issues[2].suggestion, "mỹ");
+        for item in line3_issues {
+            assert_eq!(item.source, "consistency");
+            assert_eq!(item.severity, "advisory");
+            assert_eq!(&content[item.start..item.end], item.raw);
+        }
+    }
+
+    #[test]
+    fn consistency_allows_uniform_old_or_i_style_without_findings() {
+        let content = "Hoà nhập và tuỳ chỉnh.\nTỉ mỉ, kĩ lưỡng và thẩm mĩ.\n";
+        let (byte_bias, body, units) = make_units_for_test(content, true);
+        let ignore = HashSet::new();
+        let mut issues = Vec::new();
+
+        append_style_consistency_issues(&units, byte_bias, body, "uniform.tsv", &ignore, &mut issues);
+        assert!(issues.is_empty(), "Uniform style must not be flagged: {issues:?}");
+    }
+
+    #[test]
+    fn consistency_respects_ignore_terms_and_preserves_case() {
+        let content = "\u{feff}Hòa nhập kỹ thuật và thẩm mỹ.\nHoà và TỈ và MĨ.\n";
+        let (byte_bias, body, units) = make_units_for_test(content, true);
+        let mut ignore = HashSet::new();
+        ignore.insert("hoà".to_string());
+        let mut issues = Vec::new();
+
+        append_style_consistency_issues(&units, byte_bias, body, "terms.tsv", &ignore, &mut issues);
+
+        assert!(!issues.iter().any(|i| i.raw == "Hoà"));
+        let ti_issue = issues.iter().find(|i| i.raw == "TỈ").expect("Must flag TỈ");
+        assert_eq!(ti_issue.suggestion, "TỶ");
+        assert_eq!(&content[ti_issue.start..ti_issue.end], "TỈ");
+        let mi_issue = issues.iter().find(|i| i.raw == "MĨ").expect("Must flag MĨ");
+        assert_eq!(mi_issue.suggestion, "MỸ");
+        assert_eq!(&content[mi_issue.start..mi_issue.end], "MĨ");
     }
 }

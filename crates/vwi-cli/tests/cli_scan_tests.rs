@@ -495,3 +495,30 @@ fn scan_tsv_short_symbols_with_context_hints() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(json(&output)["issues"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn scan_tsv_detects_cross_line_tone_and_iy_consistency_as_advisory() {
+    let project = TempProject::new("tsv_consistency");
+    let tsv_path = project.file(
+        "cadcraft_vi.tsv",
+        "K1\tBản vẽ hòa hợp với mặt bằng.\nK2\tKiểm tra kỹ thuật và thẩm mỹ, tùy chỉnh lớp.\nK3\tTuỳ chọn tỉ lệ và thẩm mĩ bản vẽ.\n",
+    );
+
+    let output = run(&["scan", tsv_path.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(0));
+
+    let value = json(&output);
+    assert_eq!(value["errorCount"], 0);
+    assert_eq!(value["advisoryCount"], 3);
+    let issues = value["issues"].as_array().unwrap();
+    let pairs: Vec<(&str, &str)> = issues
+        .iter()
+        .map(|i| {
+            assert_eq!(i["source"], "consistency");
+            assert_eq!(i["severity"], "advisory");
+            assert_eq!(i["line"], 3);
+            (i["raw"].as_str().unwrap(), i["suggestion"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(pairs, vec![("Tuỳ", "Tùy"), ("tỉ", "tỷ"), ("mĩ", "mỹ")]);
+}
