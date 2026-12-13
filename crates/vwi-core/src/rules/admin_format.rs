@@ -325,6 +325,9 @@ pub fn evaluate_admin_format(raw_text: &str) -> Vec<Finding> {
     // ═══ R2: Thứ trong tuần & tên tháng (ngữ cảnh thời gian) ═════════════
     for cap in R2_WEEKDAY_RE.captures_iter(&text) {
         let day = cap.get(2).unwrap();
+        if day.as_str().chars().next().is_some_and(|c| c.is_uppercase()) {
+            continue;
+        }
         add_finding(
             &mut findings,
             &mut seen,
@@ -340,6 +343,14 @@ pub fn evaluate_admin_format(raw_text: &str) -> Vec<Finding> {
     }
     for cap in R2_MONTH_NAME_RE.captures_iter(&text) {
         let month = cap.get(1).unwrap();
+        if month
+            .as_str()
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_uppercase())
+        {
+            continue;
+        }
         add_finding(
             &mut findings,
             &mut seen,
@@ -433,6 +444,29 @@ pub fn evaluate_admin_format(raw_text: &str) -> Vec<Finding> {
     // ═══ R4: Danh từ đặc biệt ═══════════════════════════════════════════
     for m in R4_NHAN_DAN_RE.find_iter(&text) {
         if m.as_str().chars().next().is_some_and(|c| c.is_lowercase()) {
+            // Trong tên cơ quan, "nhân dân" viết thường (NĐ 30, IV.1.a):
+            // Ủy ban nhân dân, Hội đồng nhân dân, Tòa án nhân dân...
+            let mut lookback_start = m.start().saturating_sub(40);
+            while lookback_start < m.start() && !text.is_char_boundary(lookback_start) {
+                lookback_start += 1;
+            }
+            let window = text[lookback_start..m.start()]
+                .trim_end()
+                .to_lowercase();
+            if [
+                "ủy ban",
+                "uỷ ban",
+                "hội đồng",
+                "tòa án",
+                "toà án",
+                "viện kiểm sát",
+                "mặt trận",
+            ]
+            .iter()
+            .any(|prefix| window.ends_with(prefix))
+            {
+                continue;
+            }
             add_finding(
                 &mut findings,
                 &mut seen,

@@ -2,7 +2,7 @@
 //! Căn cứ: Nghị định 30/2020/NĐ-CP (Công tác văn thư) & Thông tư 20/2018/TT-BGDĐT
 
 use crate::rules::phonotactics::PhonotacticEngine;
-use crate::types::Finding;
+use crate::types::{Finding, Register};
 use crate::unicode_utils::normalize_nfc;
 
 pub const PUNCTUATION_SPACE_BEFORE_RULE_ID: &str = "PUNCTUATION_SPACE_BEFORE";
@@ -81,7 +81,10 @@ impl OrthographyChecker {
                 for prefix in &url_prefixes {
                     if rem_str.starts_with(prefix) {
                         let mut k = char_idx;
-                        while k < len && !chars[k].is_whitespace() && !matches!(chars[k], '>' | '"' | '\'' | ')' | ']') {
+                        while k < len
+                            && !chars[k].is_whitespace()
+                            && !matches!(chars[k], '>' | '"' | '\'' | ')' | ']')
+                        {
                             mask[k] = true;
                             k += 1;
                         }
@@ -101,11 +104,16 @@ impl OrthographyChecker {
         for (idx, &c) in chars.iter().enumerate() {
             if c == '@' && idx > 0 && idx + 1 < len && !mask[idx] {
                 let mut start = idx;
-                while start > 0 && (chars[start - 1].is_alphanumeric() || matches!(chars[start - 1], '.' | '_' | '-')) {
+                while start > 0
+                    && (chars[start - 1].is_alphanumeric()
+                        || matches!(chars[start - 1], '.' | '_' | '-'))
+                {
                     start -= 1;
                 }
                 let mut end = idx + 1;
-                while end < len && (chars[end].is_alphanumeric() || matches!(chars[end], '.' | '_' | '-')) {
+                while end < len
+                    && (chars[end].is_alphanumeric() || matches!(chars[end], '.' | '_' | '-'))
+                {
                     end += 1;
                 }
                 if start < idx && end > idx + 1 {
@@ -155,9 +163,9 @@ impl OrthographyChecker {
         let token_lower = token.to_lowercase();
 
         let valid_abbrevs = [
-            "tp.", "tp.hcm", "gs.", "ts.", "gs.ts.", "pgs.", "pgs.ts.", "ths.", "bs.", "ks.", "cn.",
-            "q.", "h.", "p.", "x.", "tx.", "tt.", "v.v.", "tr.", "đ/c",
-            "mr.", "mrs.", "ms.", "dr.", "prof.", "ubnd", "hđnd", "tbt.", "ctn."
+            "tp.", "tp.hcm", "gs.", "ts.", "gs.ts.", "pgs.", "pgs.ts.", "ths.", "bs.", "ks.",
+            "cn.", "q.", "h.", "p.", "x.", "tx.", "tt.", "v.v.", "tr.", "đ/c", "mr.", "mrs.",
+            "ms.", "dr.", "prof.", "ubnd", "hđnd", "tbt.", "ctn.",
         ];
 
         for &abbrev in &valid_abbrevs {
@@ -167,12 +175,37 @@ impl OrthographyChecker {
         }
 
         if token.chars().any(|c| c.is_ascii_uppercase()) {
-            if end > dot_idx + 1 && (chars[dot_idx + 1].is_ascii_uppercase() || chars[dot_idx + 1].is_ascii_digit()) {
+            if end > dot_idx + 1
+                && (chars[dot_idx + 1].is_ascii_uppercase() || chars[dot_idx + 1].is_ascii_digit())
+            {
                 return true;
             }
         }
 
         false
+    }
+
+    /// `!` của macro/định danh kỹ thuật (`vec!`, `println!`, `impl_reflect_opaque!`)
+    /// không phải dấu kết thúc câu.
+    fn is_macro_bang(chars: &[char], bang_idx: usize) -> bool {
+        if bang_idx >= chars.len() || chars[bang_idx] != '!' {
+            return false;
+        }
+        let mut start = bang_idx;
+        while start > 0
+            && (chars[start - 1].is_ascii_alphanumeric() || chars[start - 1] == '_')
+        {
+            start -= 1;
+        }
+        let token: String = chars[start..bang_idx].iter().collect();
+        if token.contains('_') {
+            return true;
+        }
+        let mut next = bang_idx + 1;
+        while next < chars.len() && chars[next].is_whitespace() {
+            next += 1;
+        }
+        next < chars.len() && matches!(chars[next], '(' | '[' | '{')
     }
 
     /// 2. KIỂM TRA LỖI DẤU CÂU VÀ KHOẢNG TRẮNG (PUNCTUATION SPACING)
@@ -195,8 +228,7 @@ impl OrthographyChecker {
                 if i > 0 && chars[i - 1] == ' ' {
                     // Ngoại lệ: Dấu ba chấm "..."
                     let is_ellipsis = c == '.'
-                        && ((i + 1 < len && chars[i + 1] == '.')
-                            || (i > 1 && chars[i - 2] == '.'));
+                        && ((i + 1 < len && chars[i + 1] == '.') || (i > 1 && chars[i - 2] == '.'));
                     if !is_ellipsis {
                         let matched_span: String = chars[i - 1..=i].iter().collect();
                         findings.push(
@@ -230,7 +262,32 @@ impl OrthographyChecker {
                         && !is_invisible_format(next_c)
                         && !matches!(
                             next_c,
-                            ')' | ']' | '}' | '"' | '”' | '»' | '\'' | '’' | ',' | '.' | '!' | '?' | ';' | ':' | '/' | '-' | '…' | '*' | '_' | '[' | '>' | '<' | '=' | '&' | '|' | '#' | '\\'
+                            ')' | ']'
+                                | '}'
+                                | '"'
+                                | '”'
+                                | '»'
+                                | '\''
+                                | '’'
+                                | ','
+                                | '.'
+                                | '!'
+                                | '?'
+                                | ';'
+                                | ':'
+                                | '/'
+                                | '-'
+                                | '…'
+                                | '*'
+                                | '_'
+                                | '['
+                                | '>'
+                                | '<'
+                                | '='
+                                | '&'
+                                | '|'
+                                | '#'
+                                | '\\'
                         )
                     {
                         // Ngoại lệ 1: Số thập phân hoặc phân cách hàng nghìn (3.14 hoặc 10,5 hoặc 1,250,000)
@@ -249,8 +306,8 @@ impl OrthographyChecker {
                         let is_abbrev = c == '.' && Self::is_valid_abbreviation_dot(&chars, i);
 
                         // Ngoại lệ 4: Dấu ba chấm "..."
-                        let is_ellipsis = c == '.'
-                            && (next_c == '.' || (i > 0 && chars[i - 1] == '.'));
+                        let is_ellipsis =
+                            c == '.' && (next_c == '.' || (i > 0 && chars[i - 1] == '.'));
 
                         if !is_numeric && !is_time_or_ratio && !is_abbrev && !is_ellipsis {
                             let matched_span: String = chars[i..=i + 1].iter().collect();
@@ -269,7 +326,9 @@ impl OrthographyChecker {
                                     "orthography",
                                     matched_span,
                                 )
-                                .with_fix(i, i + 2, format!("{} {}", c, next_c)),
+                                // Chỉ chèn dấu cách sau dấu câu, không ghi đè
+                                // ký tự thật của người dùng (tránh ":v" -> ": x").
+                                .with_fix(i, i + 1, format!("{} ", c)),
                             );
                         }
                     }
@@ -288,7 +347,10 @@ impl OrthographyChecker {
                         i,
                         i + 2,
                         0.95,
-                        format!("Thừa khoảng trắng sau dấu mở '{}'. Ký tự đầu phải viết sát dấu.", c),
+                        format!(
+                            "Thừa khoảng trắng sau dấu mở '{}'. Ký tự đầu phải viết sát dấu.",
+                            c
+                        ),
                         "orthography",
                         matched_span,
                     )
@@ -306,7 +368,10 @@ impl OrthographyChecker {
                         i - 1,
                         i + 1,
                         0.95,
-                        format!("Thừa khoảng trắng trước dấu đóng '{}'. Chữ cuối phải viết sát dấu.", c),
+                        format!(
+                            "Thừa khoảng trắng trước dấu đóng '{}'. Chữ cuối phải viết sát dấu.",
+                            c
+                        ),
                         "orthography",
                         matched_span,
                     )
@@ -315,8 +380,11 @@ impl OrthographyChecker {
             }
             // Dấu ngoặc kép thẳng ": phân biệt mở hay đóng dựa trên ngữ cảnh trước/sau
             if c == '"' {
-                let is_open_quote = i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], '(' | '[');
-                let is_close_quote = i + 1 == len || chars[i + 1].is_whitespace() || matches!(chars[i + 1], '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']');
+                let is_open_quote =
+                    i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], '(' | '[');
+                let is_close_quote = i + 1 == len
+                    || chars[i + 1].is_whitespace()
+                    || matches!(chars[i + 1], '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']');
 
                 if is_open_quote && i + 1 < len && chars[i + 1] == ' ' {
                     let matched_span: String = chars[i..=i + 1].iter().collect();
@@ -415,7 +483,17 @@ impl OrthographyChecker {
             let c = chars[idx];
 
             if matches!(c, '.' | '!' | '?') {
-                if c == '.' && idx > 0 && chars[idx - 1].is_ascii_digit() && (idx + 1 < len && chars[idx + 1].is_ascii_digit()) {
+                if c == '!' && Self::is_macro_bang(&chars, idx) {
+                    // Macro không kết thúc câu: token sau vẫn ở giữa câu.
+                    require_cap = false;
+                    idx += 1;
+                    continue;
+                }
+                if c == '.'
+                    && idx > 0
+                    && chars[idx - 1].is_ascii_digit()
+                    && (idx + 1 < len && chars[idx + 1].is_ascii_digit())
+                {
                     idx += 1;
                     continue;
                 }
@@ -441,7 +519,13 @@ impl OrthographyChecker {
                 // Nếu sau dấu chấm (kèm ngoặc đóng, dấu nháy, sao) là một dấu phẩy ',' hoặc ';'
                 // (Ví dụ: "đòi hỏi..."*), vế câu cụt...) -> Dấu chấm trích dẫn nội dòng, KHÔNG KẾT THÚC CÂU
                 let mut peek_idx = next_idx;
-                while peek_idx < len && (chars[peek_idx].is_whitespace() || matches!(chars[peek_idx], '"' | '”' | '\'' | '’' | '*' | '_' | ')' | ']' | '}')) {
+                while peek_idx < len
+                    && (chars[peek_idx].is_whitespace()
+                        || matches!(
+                            chars[peek_idx],
+                            '"' | '”' | '\'' | '’' | '*' | '_' | ')' | ']' | '}'
+                        ))
+                {
                     if chars[peek_idx] == ',' || chars[peek_idx] == ';' {
                         break;
                     }
@@ -486,12 +570,21 @@ impl OrthographyChecker {
                 continue;
             }
 
-            if c.is_whitespace() || matches!(c, '[' | '{' | '"' | '”' | '“' | '«' | '»' | '\'' | '’' | '`' | '*' | '_' | '~') {
+            if c.is_whitespace()
+                || matches!(
+                    c,
+                    '[' | '{' | '"' | '”' | '“' | '«' | '»' | '\'' | '’' | '`' | '*' | '_' | '~'
+                )
+            {
                 idx += 1;
                 continue;
             }
 
-            if require_cap && (c.is_ascii_lowercase() || c == 'đ') && idx + 1 < len && chars[idx + 1] == ')' {
+            if require_cap
+                && (c.is_ascii_lowercase() || c == 'đ')
+                && idx + 1 < len
+                && chars[idx + 1] == ')'
+            {
                 require_cap = false;
                 idx += 2;
                 continue;
@@ -524,7 +617,11 @@ impl OrthographyChecker {
                             "orthography",
                             c.to_string(),
                         )
-                        .with_fix(idx, idx + 1, c.to_uppercase().to_string()),
+                        .with_fix(
+                            idx,
+                            idx + 1,
+                            c.to_uppercase().to_string(),
+                        ),
                     );
                 }
                 require_cap = false;
@@ -541,6 +638,16 @@ impl OrthographyChecker {
     /// 4. QUY CHUẨN VIẾT HOA THEO NGHỊ ĐỊNH 30/2020/NĐ-CP (PHỤ LỤC II)
     /// Kiểm tra token-based cho tên cơ quan, tổ chức & địa danh hành chính kết hợp danh từ chung
     pub fn check_decree30_capitalization(raw_text: &str) -> Vec<Finding> {
+        let mut findings = Self::check_decree30_agency(raw_text);
+        findings.extend(Self::check_decree30_admin_units(raw_text));
+        findings.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+        findings
+    }
+
+    /// 4.1. Viết hoa tên cơ quan, tổ chức (Token & Prefix Mapping)
+    /// Căn cứ Phụ lục II, Nghị định 30: Viết hoa chữ cái đầu của từ, cụm từ chỉ loại hình cơ quan,
+    /// và chữ cái đầu của từ, cụm từ chỉ chức năng, lĩnh vực hoạt động.
+    fn check_decree30_agency(raw_text: &str) -> Vec<Finding> {
         let norm = normalize_nfc(raw_text);
         let chars: Vec<char> = norm.chars().collect();
         let len = chars.len();
@@ -548,9 +655,6 @@ impl OrthographyChecker {
         let mut findings = Vec::new();
         let s: String = chars.iter().collect();
 
-        // 4.1. Viết hoa tên cơ quan, tổ chức (Token & Prefix Mapping)
-        // Căn cứ Phụ lục II, Nghị định 30: Viết hoa chữ cái đầu của từ, cụm từ chỉ loại hình cơ quan,
-        // và chữ cái đầu của từ, cụm từ chỉ chức năng, lĩnh vực hoạt động.
         let agency_patterns: &[(&str, &str)] = &[
             ("Bộ Giáo Dục Và Đào Tạo", "Bộ Giáo dục và Đào tạo"),
             ("Bộ Giáo Dục và Đào Tạo", "Bộ Giáo dục và Đào tạo"),
@@ -560,8 +664,14 @@ impl OrthographyChecker {
             ("Sở Tài Chính", "Sở Tài chính"),
             ("Bộ Kế Hoạch Và Đầu Tư", "Bộ Kế hoạch và Đầu tư"),
             ("Bộ Kế Hoạch và Đầu Tư", "Bộ Kế hoạch và Đầu tư"),
-            ("Bộ Nông Nghiệp Và Phát Triển Nông Thôn", "Bộ Nông nghiệp và Phát triển nông thôn"),
-            ("Bộ Nông Nghiệp và Phát Triển Nông Thôn", "Bộ Nông nghiệp và Phát triển nông thôn"),
+            (
+                "Bộ Nông Nghiệp Và Phát Triển Nông Thôn",
+                "Bộ Nông nghiệp và Phát triển nông thôn",
+            ),
+            (
+                "Bộ Nông Nghiệp và Phát Triển Nông Thôn",
+                "Bộ Nông nghiệp và Phát triển nông thôn",
+            ),
             ("Bộ Y Tế", "Bộ Y tế"),
             ("Sở Y Tế", "Sở Y tế"),
             ("Bộ Xây Dựng", "Bộ Xây dựng"),
@@ -573,7 +683,10 @@ impl OrthographyChecker {
             ("Bộ Giao Thông Vận Tải", "Bộ Giao thông vận tải"),
             ("Bộ Khoa Học Và Công Nghệ", "Bộ Khoa học và Công nghệ"),
             ("Bộ Tài Nguyên Và Môi Trường", "Bộ Tài nguyên và Môi trường"),
-            ("Bộ Thông Tin Và Truyền Thông", "Bộ Thông tin và Truyền thông"),
+            (
+                "Bộ Thông Tin Và Truyền Thông",
+                "Bộ Thông tin và Truyền thông",
+            ),
             ("Ủy Ban Nhân Dân", "Ủy ban nhân dân"),
             ("Uỷ Ban Nhân Dân", "Ủy ban nhân dân"),
             ("Hội Đồng Nhân Dân", "Hội đồng nhân dân"),
@@ -615,9 +728,35 @@ impl OrthographyChecker {
             }
         }
 
-        // 4.2. Viết hoa địa danh hành chính kết hợp danh từ chung giữa câu:
-        // Ví dụ: "...gửi UBND Tỉnh Tuyên Quang..." -> Tỉnh viết thường ("tỉnh Tuyên Quang")
-        // NHƯNG nếu đứng đầu câu ("Tỉnh Tuyên Quang đã ban hành...") thì HỢP LỆ!
+        findings
+    }
+
+    /// 4.2. Viết hoa địa danh hành chính kết hợp danh từ chung giữa câu.
+    ///
+    /// NĐ 30 Phụ lục II:
+    /// - III.1.a: `tỉnh Bình Dương`, `phường Bến Nghé` — danh từ chung viết thường.
+    /// - III.1.b: `Quận 1`, `Phường Điện Biên Phủ` — giữ hoa khi đi với số/tên người/sự kiện.
+    /// - III.1.c: `Thủ đô Hà Nội`, `Thành phố Hồ Chí Minh` — giữ hoa đặc biệt.
+    fn check_decree30_admin_units(raw_text: &str) -> Vec<Finding> {
+        let norm = normalize_nfc(raw_text);
+        let chars: Vec<char> = norm.chars().collect();
+        let len = chars.len();
+        let mask = Self::compute_masking_shield(&chars);
+        let mut findings = Vec::new();
+        let s: String = chars.iter().collect();
+
+        // Các tên riêng/sự kiện lịch sử phải giữ hoa danh từ chung (III.1.b/III.1.c).
+        const KEEP_CAPITALIZED: &[&str] = &[
+            "Hồ Chí Minh",
+            "Điện Biên Phủ",
+            "Hai Bà Trưng",
+            "Lê Lợi",
+            "Trần Hưng Đạo",
+            "Nguyễn Trãi",
+            "Quang Trung",
+            "Bà Triệu",
+        ];
+
         let admin_units = [
             ("Tỉnh ", "tỉnh "),
             ("Thành Phố ", "thành phố "),
@@ -637,14 +776,17 @@ impl OrthographyChecker {
                 let unit_len = bad_unit.chars().count();
 
                 if char_pos + unit_len <= len && !mask[char_pos] {
-                    // Kiểm tra xem vị trí này CÓ PHẢI LÀ ĐẦU CÂU KHÔNG
                     let is_start_of_sentence = is_char_pos_start_of_sentence(&chars, char_pos);
+                    let next_pos = char_pos + unit_len;
 
-                    if !is_start_of_sentence {
-                        // Kiểm tra xem theo sau có phải là Tên riêng viết hoa không (ví dụ: Tuyên Quang, Ba Đình...)
-                        let next_pos = char_pos + unit_len;
-                        if next_pos < len && chars[next_pos].is_uppercase() {
-                            let matched: String = chars[char_pos..char_pos + unit_len].iter().collect();
+                    if !is_start_of_sentence && next_pos < len && chars[next_pos].is_uppercase() {
+                        let rest: String = chars[next_pos..].iter().take(40).collect();
+                        let keep_capitalized =
+                            KEEP_CAPITALIZED.iter().any(|name| rest.starts_with(name));
+
+                        if !keep_capitalized {
+                            let matched: String =
+                                chars[char_pos..char_pos + unit_len].iter().collect();
                             findings.push(
                                 Finding::new(
                                     DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID,
@@ -653,7 +795,7 @@ impl OrthographyChecker {
                                     char_pos,
                                     char_pos + unit_len,
                                     0.94,
-                                    "Theo Nghị định 30/2020/NĐ-CP, từ chỉ đơn vị hành chính viết thường khi đi liền với tên riêng ở giữa câu.",
+                                    "Theo Nghị định 30/2020/NĐ-CP, từ chỉ đơn vị hành chính viết thường khi đi liền với tên riêng ở giữa câu (trừ trường hợp đặc biệt/số/tên người/sự kiện).",
                                     "orthography",
                                     matched,
                                 )
@@ -784,7 +926,8 @@ fn is_char_pos_start_of_sentence(chars: &[char], pos: usize) -> bool {
         if c == '\n' || c == '.' || c == '!' || c == '?' {
             return true;
         }
-        if !c.is_whitespace() && !matches!(c, '"' | '”' | '“' | '«' | '»' | '\'' | '(' | '[') {
+        if !c.is_whitespace() && !matches!(c, '"' | '”' | '“' | '«' | '»' | '\'' | '(' | '[')
+        {
             return false;
         }
     }
@@ -820,13 +963,75 @@ pub fn evaluate_orthography(text: &str) -> Vec<Finding> {
     findings
 }
 
+/// Phiên bản kiểm tra chính tả có ý thức ngữ vực.
+///
+/// - `General`/`Technical`/`Literary`/`Journalism`: không chạy rule NĐ 30.
+/// - `Administrative`: chạy đầy đủ Phụ lục I & II NĐ 30.
+/// - `Education`: chạy QĐ 1989/QĐ-BGDĐT (chỉ Điều 8–11), không chạy NĐ 30.
+pub fn evaluate_orthography_with_register(text: &str, register: Register) -> Vec<Finding> {
+    let norm = normalize_nfc(text);
+    let chars: Vec<char> = norm.chars().collect();
+    let mask = OrthographyChecker::compute_masking_shield(&chars);
+    let mut findings = Vec::new();
+
+    // 1. Dấu câu & khoảng trắng (quy ước trình bày phổ thông).
+    findings.extend(OrthographyChecker::check_punctuation_spacing(text));
+
+    // 2. Viết hoa đầu câu (bỏ qua cụm từ rời hợp lệ).
+    if !crate::rules::trap_whitelist::is_accepted_fragment(&norm) {
+        findings.extend(OrthographyChecker::check_sentence_capitalization(text));
+    }
+
+    // 3. Cấu trúc âm tiết & lỗi gõ Telex/VNI.
+    findings.extend(PhonotacticEngine::check_ime_errors(text, &mask));
+
+    match register {
+        // NĐ 30 chỉ áp dụng cho văn bản hành chính.
+        Register::Administrative => {
+            findings.extend(OrthographyChecker::check_decree30_capitalization(text));
+        }
+        // QĐ 1989: nền viết hoa hiện hành của NĐ 30 (tổ chức, đơn vị, ngày tháng,
+        // viện dẫn điều/khoản) + phần chính tả riêng Điều 8–11. Không kéo
+        // Điều 4.2/TT01/2011 và không áp các rule thể thức hành chính (motto,
+        // số ký hiệu, quốc hiệu, V/v) vốn không thuộc văn bản giáo dục.
+        Register::Education => {
+            findings.extend(OrthographyChecker::check_decree30_capitalization(text));
+            findings.extend(
+                crate::rules::admin_format::evaluate_admin_format(text)
+                    .into_iter()
+                    .filter(|f| {
+                        matches!(
+                            f.pattern_id.as_str(),
+                            "R1_DATE_PADDING"
+                                | "R3_LEGAL_REF_CASE"
+                                | "R4_SPECIAL_NOUN_CAPITALIZATION"
+                                | "R5_SPECIAL_PLACE_CAPITALIZATION"
+                                | "R10_AGENCY_NAME_CAPITALIZATION"
+                        )
+                    }),
+            );
+            findings.extend(crate::rules::education_1989::evaluate_education_1989(text));
+        }
+        _ => {}
+    }
+
+    // Nhất quán dấu thanh là kiểm tra nội tại, trừ chế độ giáo dục (đã có chuẩn riêng).
+    if register != Register::Education {
+        findings.extend(OrthographyChecker::check_tone_consistency(text));
+    }
+
+    findings.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_orthography_spacing_before_punct() {
-        let f = OrthographyChecker::check_punctuation_spacing("Hôm nay trời đẹp quá , tôi đi dạo .");
+        let f =
+            OrthographyChecker::check_punctuation_spacing("Hôm nay trời đẹp quá , tôi đi dạo .");
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].pattern_id, PUNCTUATION_SPACE_BEFORE_RULE_ID);
         assert_eq!(f[0].suggestion, Some(",".to_string()));
@@ -837,7 +1042,20 @@ mod tests {
         let f = OrthographyChecker::check_punctuation_spacing("Hôm nay trời đẹp.tôi muốn đi chơi.");
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].pattern_id, PUNCTUATION_NO_SPACE_AFTER_RULE_ID);
-        assert_eq!(f[0].suggestion, Some(". t".to_string()));
+        assert_eq!(f[0].suggestion, Some(". ".to_string()));
+        let fix = f[0].fix.as_ref().expect("fix");
+        assert_eq!(fix.replacement, ". ");
+        assert_eq!(fix.end, fix.start + 1);
+    }
+
+    #[test]
+    fn test_orthography_spacing_after_colon_keeps_next_char() {
+        let f = OrthographyChecker::check_punctuation_spacing("Ví dụ:một trường hợp.");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].pattern_id, PUNCTUATION_NO_SPACE_AFTER_RULE_ID);
+        let fix = f[0].fix.as_ref().expect("fix");
+        assert_eq!(fix.replacement, ": ");
+        assert_eq!(fix.end, fix.start + 1);
     }
 
     #[test]
@@ -851,17 +1069,21 @@ mod tests {
         ] {
             let f = OrthographyChecker::check_punctuation_spacing(text);
             assert!(
-                f.iter().all(|x| x.pattern_id != PUNCTUATION_NO_SPACE_AFTER_RULE_ID),
+                f.iter()
+                    .all(|x| x.pattern_id != PUNCTUATION_NO_SPACE_AFTER_RULE_ID),
                 "Báo oan thiếu dấu cách ở ranh giới đoạn: {text:?} -> {f:?}"
             );
         }
 
         // Ký tự vô hình copy từ web (ZWSP/BOM/soft hyphen) cũng không phải lỗi.
-        for sep in ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}'] {
+        for sep in [
+            '\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}',
+        ] {
             let text = format!("Giá còn 47.000 đồng/cổ phiếu.{sep}CTCP FPT vừa công bố.");
             let f = OrthographyChecker::check_punctuation_spacing(&text);
             assert!(
-                f.iter().all(|x| x.pattern_id != PUNCTUATION_NO_SPACE_AFTER_RULE_ID),
+                f.iter()
+                    .all(|x| x.pattern_id != PUNCTUATION_NO_SPACE_AFTER_RULE_ID),
                 "Báo oan vì ký tự vô hình {:#x}: {f:?}",
                 sep as u32
             );
@@ -884,7 +1106,8 @@ mod tests {
 
     #[test]
     fn test_orthography_capitalization() {
-        let f = OrthographyChecker::check_sentence_capitalization("hôm nay trời đẹp. ngày mai đi làm.");
+        let f =
+            OrthographyChecker::check_sentence_capitalization("hôm nay trời đẹp. ngày mai đi làm.");
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].pattern_id, SENTENCE_CAPITALIZATION_RULE_ID);
         assert_eq!(f[0].severity, "advisory");
@@ -898,7 +1121,11 @@ mod tests {
         // Các dòng sau là nickname / tiêu đề ngắn, không có dấu ngắt câu -> bỏ qua.
         let text = "hôm nay trời đẹp.\nminh_nguyen\nngắn gọn\nTiêu đề ngắn";
         let f = OrthographyChecker::check_sentence_capitalization(text);
-        assert_eq!(f.len(), 1, "Chỉ được bắt câu thật, không bắt nickname/tiêu đề: {f:?}");
+        assert_eq!(
+            f.len(),
+            1,
+            "Chỉ được bắt câu thật, không bắt nickname/tiêu đề: {f:?}"
+        );
         assert_eq!(f[0].suggestion, Some("H".to_string()));
     }
 
@@ -915,24 +1142,41 @@ mod tests {
     fn test_orthography_abbreviations_and_math_exceptions() {
         let text = "Theo GS. Cao Xuân Hạo tại TP.HCM vào lúc 10:30, tỷ số trận đấu là 2:1. Đọc tr. 45 để biết thêm 1,250,000 VNĐ và 3.14 v.v. để hiểu rõ.";
         let findings = evaluate_orthography(text);
-        assert!(findings.is_empty(), "Không được bắt nhầm các từ viết tắt, số học và giờ giấc: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "Không được bắt nhầm các từ viết tắt, số học và giờ giấc: {:?}",
+            findings
+        );
     }
 
     #[test]
     fn test_decree30_capitalization_agency_and_admin_unit() {
-        let text = "Văn bản gửi Bộ Giáo Dục Và Đào Tạo tại Tỉnh Tuyên Quang. Bộ Tài Chính đã thông qua.";
+        let text =
+            "Văn bản gửi Bộ Giáo Dục Và Đào Tạo tại Tỉnh Tuyên Quang. Bộ Tài Chính đã thông qua.";
         let f = OrthographyChecker::check_decree30_capitalization(text);
         assert!(f.len() >= 3);
-        assert!(f.iter().any(|item| item.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID && item.suggestion == Some("Bộ Giáo dục và Đào tạo".to_string())));
-        assert!(f.iter().any(|item| item.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID && item.suggestion == Some("Bộ Tài chính".to_string())));
-        assert!(f.iter().any(|item| item.pattern_id == DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID && item.suggestion == Some("tỉnh ".to_string())));
+        assert!(f.iter().any(
+            |item| item.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID
+                && item.suggestion == Some("Bộ Giáo dục và Đào tạo".to_string())
+        ));
+        assert!(f.iter().any(
+            |item| item.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID
+                && item.suggestion == Some("Bộ Tài chính".to_string())
+        ));
+        assert!(f.iter().any(
+            |item| item.pattern_id == DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID
+                && item.suggestion == Some("tỉnh ".to_string())
+        ));
     }
 
     #[test]
     fn test_decree30_admin_unit_start_of_sentence_is_valid() {
         let text = "Tỉnh Tuyên Quang đã ban hành công văn mới.";
         let f = OrthographyChecker::check_decree30_capitalization(text);
-        assert!(f.is_empty(), "Tỉnh đứng đầu câu bắt buộc viết hoa, không được bắt lỗi!");
+        assert!(
+            f.is_empty(),
+            "Tỉnh đứng đầu câu bắt buộc viết hoa, không được bắt lỗi!"
+        );
     }
 
     #[test]
@@ -949,7 +1193,11 @@ mod tests {
     fn test_masking_shield_code_and_markdown() {
         let text = "Đoạn mã: ```let x = 3.14; if (x > 0) { return; }``` và hàm `fn main() {}` không được báo lỗi.";
         let findings = evaluate_orthography(text);
-        assert!(findings.is_empty(), "Mặt nạ bảo vệ phải che chắn mã nguồn: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "Mặt nạ bảo vệ phải che chắn mã nguồn: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -959,12 +1207,29 @@ mod tests {
         let findings = evaluate_orthography(death_text);
 
         // 1. Phải bắt Bộ Giáo Dục Và Đào Tạo
-        assert!(findings.iter().any(|f| f.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID && f.matched_span == "Bộ Giáo Dục Và Đào Tạo"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.pattern_id == DECREE30_AGENCY_CAPITALIZATION_RULE_ID
+                    && f.matched_span == "Bộ Giáo Dục Và Đào Tạo")
+        );
         // 2. Phải bắt Tỉnh Tuyên Quang giữa câu
-        assert!(findings.iter().any(|f| f.pattern_id == DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID && f.matched_span == "Tỉnh "));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.pattern_id == DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID
+                    && f.matched_span == "Tỉnh ")
+        );
         // 3. Phải bắt không nhất quán hoà giải và hòa bình
-        assert!(findings.iter().any(|f| f.pattern_id == ORTHOGRAPHY_TONE_INCONSISTENCY_RULE_ID && f.matched_span == "hoà"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.pattern_id == ORTHOGRAPHY_TONE_INCONSISTENCY_RULE_ID
+                    && f.matched_span == "hoà")
+        );
         // 4. Phải bắt lỗi Telex dduowjc và đề xuất được
-        assert!(findings.iter().any(|f| f.pattern_id == "TELEX_TYPO_ERROR" && f.matched_span == "dduowjc" && f.suggestion == Some("được".to_string())));
+        assert!(findings.iter().any(|f| f.pattern_id == "TELEX_TYPO_ERROR"
+            && f.matched_span == "dduowjc"
+            && f.suggestion == Some("được".to_string())));
     }
 }

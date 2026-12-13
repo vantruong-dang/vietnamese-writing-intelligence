@@ -31,6 +31,7 @@ INCLUDED_FILES = [
     "icons/icon128.png",
     "wasm/vwi_wasm.js",
     "wasm/vwi_wasm_bg.wasm",
+    "models/model.vsm",
 ]
 
 # Tệp wasm luôn > 1 MB; nếu nhỏ hơn nghĩa là build lỗi hoặc file rỗng.

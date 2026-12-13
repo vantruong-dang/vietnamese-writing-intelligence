@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use vwi_core::auditor::{Auditor, AuditorConfig};
 use vwi_core::tokenize_viterbi;
+use vwi_core::types::Register;
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
@@ -104,6 +105,11 @@ pub fn handle_mcp_request(req: &JsonRpcRequest) -> Option<JsonRpcResponse> {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Danh sách số liệu hoặc thuật ngữ mỏ neo bất biến cần kiểm tra bảo toàn"
+                    },
+                    "register": {
+                        "type": "string",
+                        "description": "Ngữ vực: general (mặc định), administrative (NĐ 30), education (QĐ 1989), technical, literary, journalism",
+                        "default": "general"
                     }
                 },
                 "required": ["text"]
@@ -180,7 +186,13 @@ pub fn handle_mcp_request(req: &JsonRpcRequest) -> Option<JsonRpcResponse> {
                         })
                         .unwrap_or_default();
 
-                    let auditor = Auditor::with_config(AuditorConfig::default());
+                    let register = args
+                        .get("register")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("general");
+                    let mut config = AuditorConfig::default();
+                    config.set_register(Register::parse(register));
+                    let auditor = Auditor::with_config(config);
                     let report = auditor.audit_document(text);
 
                     let missing_anchors: Vec<String> = anchors
@@ -208,7 +220,8 @@ pub fn handle_mcp_request(req: &JsonRpcRequest) -> Option<JsonRpcResponse> {
                                     "span": f.matched_span,
                                     "start": f.start,
                                     "end": f.end,
-                                    "suggestion": f.suggestion
+                                    "suggestion": f.suggestion,
+                                    "standard": f.standard.map(|s| s.as_str())
                                 })
                             })
                             .collect();
@@ -427,7 +440,8 @@ mod tests {
                 "name": "audit_vietnamese_text",
                 "arguments": {
                     "text": "Ủy Ban Nhân Dân gửi công văn dduowjc phê duyệt.",
-                    "compact": true
+                    "compact": true,
+                    "register": "administrative"
                 }
             })),
         };

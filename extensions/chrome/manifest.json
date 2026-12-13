@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "VWI - Sửa Lỗi Gõ Tiếng Việt Hay Gặp",
   "short_name": "VWI",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Công cụ sửa lỗi gõ, lỗi chính tả và ngữ pháp tiếng Việt hay gặp. Chạy 100% Offline bằng WebAssembly siêu tốc.",
   "icons": {
     "16": "icons/icon16.png",

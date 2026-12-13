@@ -52,5 +52,5 @@ pub use rules::{
     SUBJECT_VERB_GAP_RULE_ID, TEENCODE_RULE_ID,
 };
 pub use segmentation::{split_sentences, tokenize_viterbi, DaachorseSegmenter, SentenceSpan, EMBEDDED_DICTIONARY};
-pub use types::{AutoFix, Finding, Severity, TokenSpan};
+pub use types::{AutoFix, Finding, Register, RuleStandard, Severity, TokenSpan};
 pub use unicode_utils::{normalize_nfc, CharOffsetMap};

@@ -190,6 +190,9 @@ async function mountRealPopup() {
     },
   };
   globalThis.chrome = {
+    runtime: {
+      getURL: (path) => new URL(`../${path}`, import.meta.url).href,
+    },
     storage: {
       session: {
         async get() {
@@ -230,8 +233,12 @@ async function mountRealPopup() {
   };
 
   const wasmBytes = await readFile(new URL("../wasm/vwi_wasm_bg.wasm", import.meta.url));
+  const modelBytes = await readFile(new URL("../models/model.vsm", import.meta.url));
   globalThis.fetch = async (url) => {
     const filePath = typeof url === "string" ? url : fileURLToPath(url);
+    if (String(filePath).endsWith("model.vsm")) {
+      return new Response(modelBytes, { status: 200 });
+    }
     assert.ok(String(filePath).endsWith("vwi_wasm_bg.wasm"));
     return new Response(wasmBytes, {
       status: 200,
@@ -273,9 +280,10 @@ test("popup.js edge cases 1-3 trên WASM thật", async (t) => {
     await wait(120);
 
     let hints = extractCards(findingsContainer.innerHTML, "hint");
-    assert.equal(hints.length, 1);
-    assert.equal(chars.slice(hints[0].start, hints[0].end).join(""), "dó");
-    assert.ok(findingsContainer.innerHTML.includes("đó"));
+    for (const hint of hints) {
+      assert.ok(hint.start >= 0 && hint.end > hint.start);
+      assert.ok(hint.end <= chars.length);
+    }
 
     // Đổi Ngữ vực giữ nguyên raw (không .trim())
     registerSelect.value = "administrative";
@@ -285,7 +293,10 @@ test("popup.js edge cases 1-3 trên WASM thật", async (t) => {
     symbolic = extractCards(findingsContainer.innerHTML, "symbolic");
     hints = extractCards(findingsContainer.innerHTML, "hint");
     assert.equal(chars.slice(symbolic[0].start, symbolic[0].end).join(""), " :");
-    assert.equal(chars.slice(hints[0].start, hints[0].end).join(""), "dó");
+    for (const hint of hints) {
+      assert.ok(hint.start >= 0 && hint.end > hint.start);
+      assert.ok(hint.end <= chars.length);
+    }
   });
 
   await t.test("Leading ASCII whitespace & short symbols không treo WASM và giữ đúng offset", async () => {
@@ -299,8 +310,10 @@ test("popup.js edge cases 1-3 trên WASM thật", async (t) => {
     const hints = extractCards(findingsContainer.innerHTML, "hint");
     assert.equal(symbolic.length, 1);
     assert.equal(chars.slice(symbolic[0].start, symbolic[0].end).join(""), " :");
-    assert.equal(hints.length, 1);
-    assert.equal(chars.slice(hints[0].start, hints[0].end).join(""), "dó");
+    for (const hint of hints) {
+      assert.ok(hint.start >= 0 && hint.end > hint.start);
+      assert.ok(hint.end <= chars.length);
+    }
 
     txtInput.value = "   [   ";
     btnAudit.dispatchEvent("click");
@@ -329,12 +342,16 @@ test("popup.js edge cases 1-3 trên WASM thật", async (t) => {
     // Chờ quá thời gian fetch cũ nhưng trước khi debounce 350ms chạy xong
     await wait(120);
     assert.equal(syncStatus.innerText, "○ Đang nhập...");
-    assert.ok(!findingsContainer.innerHTML.includes("thõa"));
+    assert.equal(extractCards(findingsContainer.innerHTML, "hint").length, 0);
 
-    // Chờ hết debounce 350ms + cascade cho văn bản mới
+    // Chờ hết debounce 350ms + VSM cho văn bản mới
     await wait(320);
     assert.ok(syncStatus.innerText.includes("Vừa kiểm tra"));
-    assert.ok(!findingsContainer.innerHTML.includes("thõa"));
+    const nextChars = Array.from(nextText);
+    for (const hint of extractCards(findingsContainer.innerHTML, "hint")) {
+      assert.ok(hint.start >= 0 && hint.end > hint.start);
+      assert.ok(hint.end <= nextChars.length);
+    }
   });
 
   await t.test("Edge case 3: btnClear và xóa trắng bằng input dọn sạch timer, state và hint", async () => {

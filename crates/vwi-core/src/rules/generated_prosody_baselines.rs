@@ -49,5 +49,6 @@ pub fn get_baseline_for_register(register: crate::types::Register) -> Option<&'s
         crate::types::Register::Administrative => Some(&ADMINISTRATIVE_BASELINE),
         crate::types::Register::Technical => Some(&TECHNICAL_BASELINE),
         crate::types::Register::General => Some(&JOURNALISM_BASELINE),
+        crate::types::Register::Education => Some(&JOURNALISM_BASELINE),
     }
 }

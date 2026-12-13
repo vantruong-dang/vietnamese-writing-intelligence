@@ -148,7 +148,15 @@ fn scan_clean_document_exits_zero() {
 
 #[test]
 fn scan_advisory_only_exits_zero() {
-    let output = run(&["scan", "--text", ADVISORY_ONLY, "--format", "json"]);
+    let output = run(&[
+        "scan",
+        "--text",
+        ADVISORY_ONLY,
+        "--format",
+        "json",
+        "--register",
+        "administrative",
+    ]);
     assert_eq!(output.status.code(), Some(0));
 
     let value = json(&output);

@@ -1,7 +1,8 @@
 use crate::report::AuditReport;
 use crate::rules::*;
 use crate::segmentation::split_sentences;
-use crate::types::{Finding, Register, Severity};
+use crate::types::{Finding, Register, RuleStandard, Severity};
+use crate::unicode_utils::{normalize_nfc, NfcOffsetMap};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -108,7 +109,29 @@ impl Auditor {
     }
 
     /// Kiểm toán một đoạn văn bản đơn lẻ, tự động áp dụng cấu hình kích hoạt/vô hiệu hóa và ghi đè severity.
+    ///
+    /// Văn bản được chuẩn hóa NFC trước khi phân tích. Nếu đầu vào là NFD, mọi
+    /// offset (`start`/`end`, `matched_span`, `fix`) được quy đổi ngược về chuỗi
+    /// gốc để không lệch vị trí khi bôi đen/sửa nhanh.
     pub fn audit(&self, text: &str) -> Vec<Finding> {
+        let normalized = normalize_nfc(text);
+        if normalized == text {
+            return self.audit_nfc(text);
+        }
+
+        let map = NfcOffsetMap::new(text);
+        let mut findings = self.audit_nfc(&normalized);
+        for finding in &mut findings {
+            map.remap_finding(finding, text);
+        }
+
+        let original_len = text.chars().count();
+        findings.retain(|f| f.start < f.end && f.end <= original_len);
+        findings.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+        findings
+    }
+
+    fn audit_nfc(&self, text: &str) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         // ── TẦNG MẶT NẠ BẢO VỆ TOÀN CỤC BẢO TOÀN TỌA ĐỘ (SPACE-PRESERVING SHIELD) ──
@@ -313,7 +336,8 @@ impl Auditor {
             .as_ref()
             .map_or(true, |cats| cats.contains("orthography"))
         {
-            let orth_findings = evaluate_orthography(&masked_text);
+            let orth_findings =
+                evaluate_orthography_with_register(&masked_text, self.config.register);
             findings.extend(
                 orth_findings
                     .into_iter()
@@ -346,6 +370,14 @@ impl Auditor {
                     .into_iter()
                     .filter(|f| self.config.is_rule_enabled(&f.pattern_id, &f.category)),
             );
+        }
+
+        // 13b. Confusion-pair collocation (sữa nhà -> sửa nhà, ...)
+        if self
+            .config
+            .is_rule_enabled(COLLOCATION_CONFUSION_RULE_ID, "spelling")
+        {
+            findings.extend(evaluate_collocation_confusion(&masked_text));
         }
 
         // 13a. Ngữ cảnh, lặp từ, sai giọng (Advisory)
@@ -463,6 +495,30 @@ impl Auditor {
 
         // Sắp xếp các phát hiện theo thứ tự xuất hiện trong văn bản
         findings.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+
+        // Gắn nhãn nguồn chuẩn cho UI/CLI (NĐ 30, QĐ 1989, VN-locale...).
+        for finding in &mut findings {
+            if finding.standard.is_none() {
+                finding.standard = RuleStandard::classify(&finding.pattern_id);
+            }
+        }
+
+        // Gộp registry tên cơ quan: hai tầng có thể cùng báo một span.
+        findings.dedup_by(|later, earlier| {
+            later.start == earlier.start
+                && later.end == earlier.end
+                && matches!(
+                    (earlier.pattern_id.as_str(), later.pattern_id.as_str()),
+                    (
+                        "DECREE30_AGENCY_CAPITALIZATION",
+                        "R10_AGENCY_NAME_CAPITALIZATION"
+                    ) | (
+                        "R10_AGENCY_NAME_CAPITALIZATION",
+                        "DECREE30_AGENCY_CAPITALIZATION"
+                    )
+                )
+        });
+
         findings
     }
 

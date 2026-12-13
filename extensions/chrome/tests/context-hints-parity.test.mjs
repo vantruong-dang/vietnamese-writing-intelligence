@@ -159,6 +159,21 @@ test("splitTextByBytes cắt <=512 byte trên biên ký tự và giữ nguyên v
   }
 });
 
+test("splitTextByBytes không ghép qua ranh giới dòng", () => {
+  const text = "Tiêu đề ngắn\nĐoạn văn thứ hai vẫn ngắn.\nĐoạn ba.";
+  const chunks = splitTextByBytes(text, 512);
+
+  assert.ok(chunks.length >= 3);
+  assert.equal(chunks.map((chunk) => chunk.text).join(""), text);
+  for (const chunk of chunks) {
+    const firstBreak = chunk.text.indexOf("\n");
+    assert.ok(
+      firstBreak === -1 || firstBreak === chunk.text.length - 1,
+      `chunk ghép qua newline: ${JSON.stringify(chunk.text)}`
+    );
+  }
+});
+
 test("diagnosticsToFindings đổi byte -> code point, chống chồng lấn và trùng span", () => {
   const text = "Tôi đi học ở trường đại học.";
   const target = "trường";
@@ -321,6 +336,38 @@ test("subscribeContextHintsChange chỉ phản ứng với đúng key/area", asy
   assert.deepEqual(seen, [true], "key khác không được kích hoạt listener");
   unsubscribe();
 });
+
+test(
+  "wasm thật: VSM v1 load/check/unload",
+  {
+    skip:
+      !existsSync(new URL("../wasm/vwi_wasm_bg.wasm", import.meta.url)) ||
+      !existsSync(new URL("../models/model.vsm", import.meta.url)),
+  },
+  async () => {
+    const { default: init, WasmAuditor } = await import("../wasm/vwi_wasm.js");
+    await init({
+      module_or_path: await readFile(
+        new URL("../wasm/vwi_wasm_bg.wasm", import.meta.url),
+      ),
+    });
+    const auditor = new WasmAuditor();
+    const bytes = new Uint8Array(
+      await readFile(new URL("../models/model.vsm", import.meta.url)),
+    );
+    assert.equal(auditor.load_vsm_model(bytes), true);
+    const text =
+      "Cơn bảo lớn đã đổ bộ vào bờ biển miền Trung. Chúng ta cần kiểm tra lỗi chính tả.";
+    const hints = JSON.parse(auditor.check_text_vsm(text, 0.8185));
+    assert.ok(Array.isArray(hints));
+    for (const hint of hints) {
+      assert.equal(hint.source, "context_hint");
+      assert.ok(hint.start >= 0 && hint.end > hint.start);
+    }
+    auditor.unload_vsm_model();
+    assert.deepEqual(JSON.parse(auditor.check_text_vsm(text, 0.8185)), []);
+  },
+);
 
 test(
   "wasm thật: check_text(false) không sinh context_hint; hint không chồng symbolic",

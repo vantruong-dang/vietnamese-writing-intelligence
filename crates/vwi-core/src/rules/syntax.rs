@@ -295,22 +295,30 @@ pub fn evaluate_missing_thi_after_neu(text: &str) -> Vec<Finding> {
             // Tách theo dấu phẩy để kiểm tra vế sau có chứa từ 'thì' không
             if let Some((_, after_comma)) = matched_str.split_once(',') {
                 let lower_after = after_comma.to_lowercase();
-                let has_thi = lower_after.split_whitespace().any(|w| w == "thì" || w.starts_with("thì"));
-                if !has_thi {
+                let has_thi = lower_after
+                    .split_whitespace()
+                    .any(|w| w == "thì" || w.starts_with("thì"));
+                // Vế kết quả có phó từ rõ ràng ("..., X sẽ/phải/có thể/cần ...")
+                // là tiếng Việt chuẩn, không cần 'thì'.
+                let has_result_marker = lower_after
+                    .split_whitespace()
+                    .take(6)
+                    .any(|w| matches!(w, "sẽ" | "phải" | "có" | "cần" | "sắp"));
+                if !has_thi && !has_result_marker {
                     let (start_char, end_char) = mapper.convert_range(m.start(), m.end());
                     findings.push(
                         Finding::new(
                             SYNTAX_MISSING_THI_AFTER_NEU_RULE_ID,
                             "syntax",
-                            "major",
+                            "advisory",
                             start_char,
                             end_char,
                             0.9,
-                            "Cấu trúc hô ứng 'Nếu...' bắt buộc phải có 'thì' ở vế kết quả để đảm bảo tính liên tục của câu.",
+                            "Cấu trúc hô ứng 'Nếu...' thường có 'thì' ở vế kết quả để câu rõ ràng hơn.",
                             "linguistic",
                             matched_str.to_string(),
                         )
-                        .with_suggestion("Thêm 'thì' vào đầu mệnh đề kết quả sau dấu phẩy"),
+                        .with_suggestion("Cân nhắc thêm 'thì' vào đầu mệnh đề kết quả sau dấu phẩy"),
                     );
                 }
             }
@@ -416,5 +424,21 @@ mod tests {
         let findings = evaluate_syntax_cliche(text);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].pattern_id, SYNTAX_CLICHE_RULE_ID);
+    }
+
+    #[test]
+    fn test_missing_thi_after_neu_with_result_marker_is_ok() {
+        let findings = evaluate_missing_thi_after_neu(
+            "Nếu chính phủ sụp đổ, Israel sẽ phải tổ chức cuộc bầu cử mới.",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn test_missing_thi_after_neu_without_marker_is_advisory() {
+        let findings = evaluate_missing_thi_after_neu("Nếu trời mưa, chúng tôi ở nhà.");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].pattern_id, SYNTAX_MISSING_THI_AFTER_NEU_RULE_ID);
+        assert_eq!(findings[0].severity, "advisory");
     }
 }

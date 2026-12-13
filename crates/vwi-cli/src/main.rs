@@ -181,6 +181,9 @@ enum CliRegister {
     Technical,
     Literary,
     Journalism,
+    /// QĐ 1989/QĐ-BGDĐT, chỉ Điều 8–11 (dấu thanh, i/y, ngày tháng, số).
+    #[value(alias = "edu-1989", alias = "edu_1989", alias = "education")]
+    Education,
 }
 
 impl From<CliRegister> for Register {
@@ -191,6 +194,7 @@ impl From<CliRegister> for Register {
             CliRegister::Technical => Register::Technical,
             CliRegister::Literary => Register::Literary,
             CliRegister::Journalism => Register::Journalism,
+            CliRegister::Education => Register::Education,
         }
     }
 }
@@ -534,6 +538,9 @@ fn print_terminal_report(report: &AuditReport, text: &str, missing_anchors: &[St
                 f.start,
                 f.end
             );
+            if let Some(standard) = &f.standard {
+                println!("     Nguồn chuẩn      : [{}]", standard.as_str());
+            }
             println!("     Đoạn văn vi phạm : \"{}\"", snippet.underline());
             println!("     Chi tiết         : {}", f.rationale);
             if let Some(sugg) = &f.suggestion {

@@ -24,6 +24,38 @@ let lastRegister = 'general';
 let contextHintsController = null;
 let lastContextHints = [];
 
+// VSM v1 (D2): model.vsm chỉ được nạp khi người dùng bật toggle Beta.
+const VSM_TAU = 0.8185;
+let vsmModelPromise = null;
+
+function ensureVsmModel() {
+  if (!vsmModelPromise) {
+    vsmModelPromise = (async () => {
+      // Node test harness không có chrome.runtime.getURL; bỏ qua êm.
+      if (!auditor || !globalThis.chrome?.runtime?.getURL) return false;
+      const url = chrome.runtime.getURL('models/model.vsm');
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`model.vsm HTTP ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return Boolean(auditor.load_vsm_model(bytes));
+    })().catch((error) => {
+      console.debug('[VWI] không nạp được model.vsm:', error);
+      vsmModelPromise = null;
+      return false;
+    });
+  }
+  return vsmModelPromise;
+}
+
+function releaseVsmModel() {
+  vsmModelPromise = null;
+  try {
+    auditor?.unload_vsm_model();
+  } catch (error) {
+    console.debug('[VWI] không xả được model.vsm:', error);
+  }
+}
+
 // Bản đồ tên luật thân thiện tiếng Việt cho người dùng phổ thông
 const RULE_LABELS_VI = {
   // Cú pháp & Khung đề (Syntax & Topic-Comment)
@@ -288,17 +320,18 @@ async function fetchContextHints(text, { shouldContinue } = {}) {
   const canContinue = typeof shouldContinue === 'function' ? shouldContinue : () => true;
   const diagnostics = [];
 
-  // Nhường một nhịp để kết quả symbolic (v0.3.2) paint trước khi chạy cascade.
+  // Nhường một nhịp để kết quả symbolic paint trước khi chạy VSM.
   await yieldToUi();
+
+  if (!(await ensureVsmModel())) return [];
 
   for (const chunk of splitTextByBytes(text, 512)) {
     if (!canContinue()) return [];
     let parsed = [];
     try {
-      // Lưu ý: wasm-bindgen nhận boolean, không nhận object { enableContextHints }.
-      parsed = JSON.parse(auditor.check_text(chunk.text, true));
+      parsed = JSON.parse(auditor.check_text_vsm(chunk.text, VSM_TAU));
     } catch (err) {
-      console.debug('[VWI] check_text lỗi:', err);
+      console.debug('[VWI] check_text_vsm lỗi:', err);
       return [];
     }
     if (Array.isArray(parsed)) {
@@ -352,6 +385,9 @@ async function initApp() {
         onError: (err) => {
           console.debug('[VWI] Gợi ý ngữ cảnh lỗi:', err);
           showToast('Không chạy được Gợi ý ngữ cảnh (Beta).', 'warn');
+        },
+        onStateChange: (enabled) => {
+          if (!enabled) releaseVsmModel();
         },
       });
     } catch (err) {
@@ -422,6 +458,9 @@ txtInput.addEventListener('input', (e) => {
   const text = e.target.value;
   localStorage.setItem(DRAFT_STORAGE_KEY, text);
   contextHintsController?.cancel();
+  // Hint cũ không được nằm lại trên màn hình khi văn bản đã đổi.
+  lastContextHints = [];
+  clearRenderedContextHints(findingsContainer);
 
   if (!text.trim()) {
     resetWorkspaceState({ clearInput: false });
@@ -603,6 +642,14 @@ function renderReport(report, text, durationMs, currentRegister, options = {}) {
 
     const ruleId = f.rule_id || f.pattern_id || 'VIOLATION';
     const desc = f.message || f.rationale || '';
+    const STANDARD_LABELS = {
+      'nd30-2020': 'NĐ 30',
+      'edu-1989': 'QĐ 1989',
+      'vn-locale': 'VN-LOCALE',
+      'typography': 'TYPOGRAPHY',
+      'style-consistency': 'NHẤT QUÁN',
+    };
+    const standardLabel = STANDARD_LABELS[f.standard] || '';
 
     // Badges & Rule Titles theo chế độ Dễ hiểu hoặc Mã luật
     let badgeLabel = '';
@@ -649,7 +696,11 @@ function renderReport(report, text, durationMs, currentRegister, options = {}) {
     // 2.2. Lệnh Auto-Fix tự sửa máy móc: CHỈ HIỆN KHI RUST CẤP QUYỀN
     if (f.fix && typeof f.fix.replacement === 'string') {
       const replText = f.fix.replacement;
-      const replDisplay = replText.length > 0 ? `"${escapeHtml(replText)}"` : '(Xóa bỏ)';
+      // Fix chèn (ví dụ ": " sau dấu hai chấm): hiển thị kèm ký tự gốc kế tiếp
+      // để người dùng thấy đúng kết quả, nhưng nút chỉ chèn chứ không ghi đè.
+      const isInsertion = f.fix.end === f.fix.start + 1 && replText.endsWith(' ');
+      const displayText = isInsertion ? replText + (chars[f.fix.end] ?? '') : replText;
+      const replDisplay = displayText.length > 0 ? `"${escapeHtml(displayText)}"` : '(Xóa bỏ)';
       suggHtml += `
         <div class="sugg-box sugg-actionable">
           <div class="sugg-text">⚡ <b>Sửa nhanh thành:</b> ${replDisplay}</div>
@@ -663,7 +714,7 @@ function renderReport(report, text, durationMs, currentRegister, options = {}) {
     html += `
       <div class="finding-card ${badgeClass}" data-start="${f.start}" data-end="${f.end}" title="Nhấp để chuyển đến và bôi đen vị trí lỗi trong văn bản">
         <div class="finding-top">
-          <div class="finding-rule">${ruleHeaderHtml}</div>
+          <div class="finding-rule">${ruleHeaderHtml}${standardLabel ? `<span style="font-size:10px;font-weight:700;color:#475569;background:#e2e8f0;border-radius:4px;padding:2px 5px;margin-left:4px;">[${standardLabel}]</span>` : ''}</div>
           <span class="severity-tag ${badgeClass}">${badgeLabel}</span>
         </div>
         <div class="snippet-context">${displayContext}</div>

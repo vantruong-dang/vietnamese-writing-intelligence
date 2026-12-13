@@ -119,7 +119,9 @@ export function splitTextByBytes(text, maxBytes = 512) {
 
     if (PUNCTUATION.has(codePoints[index]) && endByte > byteOffsets[chunkStart]) {
       lastPunctuation = end;
-      if (endByte - byteOffsets[chunkStart] >= 64) {
+      // Xuống dòng là ranh giới cứng: không ghép tiêu đề với đoạn kế tiếp.
+      const isLineBreak = codePoints[index] === "\n" || codePoints[index] === "\r";
+      if (isLineBreak || endByte - byteOffsets[chunkStart] >= 64) {
         pushChunk(chunkStart, end);
         chunkStart = end;
         lastPunctuation = -1;

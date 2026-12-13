@@ -1,0 +1,19 @@
+[package]
+name = "vsm-v1-runtime"
+version = "0.1.0"
+edition = "2024"
+description = "Scalar, zero-copy runtime for the VSM v1 context model"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+wasm-api = ["dep:wasm-bindgen"]
+
+[dependencies]
+unicode-normalization = "0.1"
+wasm-bindgen = { version = "0.2", optional = true }
+
+[dev-dependencies]
+serde_json = "1"

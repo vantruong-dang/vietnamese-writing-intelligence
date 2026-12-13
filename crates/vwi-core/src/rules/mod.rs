@@ -3,10 +3,12 @@ pub mod artificial_passive;
 pub mod aspect;
 pub mod bureaucracy;
 pub mod cliche;
+pub mod collocation;
 pub mod concessive;
 pub mod confusion;
 #[cfg(feature = "context-lm")]
 pub mod context_spellcheck;
+pub mod education_1989;
 pub mod engine;
 pub mod lexical;
 pub mod masking;
@@ -61,6 +63,7 @@ pub use concessive::{
     evaluate_factual_concessive_misuse, evaluate_hypothetical_concessive_misuse,
     CONCESSIVE_INVERSION_RULE_ID, FACTUAL_CONCESSIVE_RULE_ID, HYPOTHETICAL_CONCESSIVE_RULE_ID,
 };
+pub use collocation::{evaluate_collocation_confusion, COLLOCATION_CONFUSION_RULE_ID};
 pub use confusion::{
     evaluate_adverb_order, evaluate_context_confusions, evaluate_duplicate_function_words,
     evaluate_voice_mismatch, ADVERB_ORDER_RULE_ID, CONTEXT_CONFUSION_RULE_ID,
@@ -70,6 +73,10 @@ pub use confusion::{
 pub use context_spellcheck::{
     evaluate_context_spellcheck, evaluate_context_spellcheck_with, CONTEXT_SPELLCHECK_RULE_ID,
     DEFAULT_MARGIN, DEFAULT_MIN_ABS,
+};
+pub use education_1989::{
+    evaluate_education_1989, EDU1989_DATE_SEPARATOR_RULE_ID, EDU1989_I_Y_SHORT_RULE_ID,
+    EDU1989_NUMBER_SPACING_RULE_ID, EDU1989_TONE_PLACEMENT_RULE_ID,
 };
 pub use engine::audit_linguistics;
 pub use lexical::{
@@ -81,7 +88,8 @@ pub use misspelling::{
     evaluate_common_misspellings, lookup_common_typo, COMMON_MISSPELLING_RULE_ID,
 };
 pub use orthography::{
-    evaluate_orthography, OrthographyChecker, BRACKET_SPACE_INSIDE_RULE_ID,
+    evaluate_orthography, evaluate_orthography_with_register, OrthographyChecker,
+    BRACKET_SPACE_INSIDE_RULE_ID,
     DECREE30_ADMIN_UNIT_LOWERCASE_RULE_ID, DECREE30_AGENCY_CAPITALIZATION_RULE_ID,
     ORTHOGRAPHY_TONE_INCONSISTENCY_RULE_ID, PUNCTUATION_NO_SPACE_AFTER_RULE_ID,
     PUNCTUATION_SPACE_BEFORE_RULE_ID, SENTENCE_CAPITALIZATION_RULE_ID,

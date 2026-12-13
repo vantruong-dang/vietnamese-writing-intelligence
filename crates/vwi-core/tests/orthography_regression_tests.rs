@@ -1,8 +1,16 @@
 use vwi_core::auditor::Auditor;
+use vwi_core::types::Register;
 
 // Hàm tiện ích lấy danh sách rule_id từ văn bản
 fn get_rule_ids(text: &str) -> Vec<String> {
     let auditor = Auditor::default();
+    let report = auditor.audit_document(text);
+    report.findings.into_iter().map(|f| f.rule_id).collect()
+}
+
+fn get_rule_ids_with_register(text: &str, register: Register) -> Vec<String> {
+    let mut auditor = Auditor::default();
+    auditor.config_mut().set_register(register);
     let report = auditor.audit_document(text);
     report.findings.into_iter().map(|f| f.rule_id).collect()
 }
@@ -52,6 +60,44 @@ mod table_a_false_positive_traps {
         let findings = get_rule_ids(text);
         assert!(findings.is_empty(), "Bắt oan URL/Code block: {:?}", findings);
     }
+
+    #[test]
+    fn test_ca_05c_technical_tokens_not_flagged() {
+        let text = "Cấu hình chrome.storage.local trong popup.html cho v0.3.2 và 0.4.0. \
+                    Dùng \\r rồi \\n để xuống dòng; tệp .wasm và .zip nằm ở C:\\dir\\file.rs. \
+                    Macro impl_reflect_opaque! và struct DepthBiasState đều ổn.";
+        let findings = get_rule_ids(text);
+        for rule in [
+            "TEENCODE_SHORTHAND",
+            "PUNCTUATION_SPACE_BEFORE",
+            "PUNCTUATION_NO_SPACE_AFTER",
+            "SENTENCE_CAPITALIZATION",
+        ] {
+            assert!(
+                !findings.contains(&rule.to_string()),
+                "{rule} bắt oan token kỹ thuật: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_ca_05d_technical_suffixes_zero_findings() {
+        for text in ["Mở file .wasm cũ.", "Đóng gói .zip. Xong .zip 0.4.0."] {
+            let findings = get_rule_ids(text);
+            assert!(findings.is_empty(), "{text:?} bị bắt oan: {findings:?}");
+        }
+    }
+
+    #[test]
+    fn test_ca_05b_rust_macro_bang_not_sentence_end() {
+        let text = "Trong Rust, impl_reflect_opaque! cho phép bỏ qua. Và vec![1, 2, 3] cùng println!(\"xin chào\") đều ổn.";
+        let findings = get_rule_ids(text);
+        assert!(
+            !findings.contains(&"SENTENCE_CAPITALIZATION".to_string()),
+            "Bắt oan macro Rust: {:?}",
+            findings
+        );
+    }
 }
 
 #[cfg(test)]
@@ -79,7 +125,7 @@ mod table_b_true_positives {
     #[test]
     fn test_ca_08_decree30_capitalization() {
         let text = "Hôm qua, Bộ Giáo Dục Và Đào Tạo đã có công văn gửi Ủy Ban Nhân Dân Tỉnh Quảng Ninh về việc tuyển sinh.";
-        let findings = get_rule_ids(text);
+        let findings = get_rule_ids_with_register(text, Register::Administrative);
         
         assert!(findings.contains(&"DECREE30_AGENCY_CAPITALIZATION".to_string()), "Bỏ sót lỗi viết hoa cơ quan");
         assert!(findings.contains(&"DECREE30_ADMIN_UNIT_LOWERCASE".to_string()), "Bỏ sót lỗi viết hoa đơn vị hành chính");

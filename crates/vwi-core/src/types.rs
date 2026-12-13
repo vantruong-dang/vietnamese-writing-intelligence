@@ -33,16 +33,82 @@ impl Severity {
     }
 }
 
+/// Nguồn chuẩn của một quy tắc, dùng để gắn nhãn finding trên UI/CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuleStandard {
+    /// Nghị định 30/2020/NĐ-CP (Phụ lục I & II).
+    Nd30_2020,
+    /// Quyết định 1989/QĐ-BGDĐT, chỉ Điều 8–11.
+    Edu1989,
+    /// Quy ước số liệu Việt Nam (dấu chấm hàng nghìn, phẩy thập phân).
+    VnLocale,
+    /// Quy ước trình bày/dấu câu phổ thông, không thuộc NĐ 30.
+    Typography,
+    /// Kiểm tra nhất quán biến thể trong cùng tài liệu.
+    StyleConsistency,
+}
+
+impl RuleStandard {
+    /// Phân loại nguồn chuẩn theo mã rule. Trả `None` cho rule ngôn ngữ phổ thông.
+    pub fn classify(rule_id: &str) -> Option<Self> {
+        if rule_id.starts_with("EDU1989_") {
+            return Some(Self::Edu1989);
+        }
+        if rule_id.starts_with("DECREE30_")
+            || matches!(
+                rule_id,
+                "R1_DATE_PADDING"
+                    | "R3_LEGAL_REF_CASE"
+                    | "R4_SPECIAL_NOUN_CAPITALIZATION"
+                    | "R5_SPECIAL_PLACE_CAPITALIZATION"
+                    | "R7_MOTTO_CAPITALIZATION"
+                    | "R8_DOC_NUMBER_FORMAT"
+                    | "R9_PLACE_DATE"
+                    | "R10_AGENCY_NAME_CAPITALIZATION"
+                    | "R12_QUOC_HIEU_SPELLING"
+                    | "R13_REDUNDANT_WORD"
+            )
+        {
+            return Some(Self::Nd30_2020);
+        }
+        if rule_id == "R11_DECIMAL_COMMA" {
+            return Some(Self::VnLocale);
+        }
+        if rule_id.starts_with("PUNCTUATION_")
+            || rule_id.starts_with("BRACKET_")
+            || rule_id == "SENTENCE_CAPITALIZATION"
+        {
+            return Some(Self::Typography);
+        }
+        if rule_id == "ORTHOGRAPHY_TONE_INCONSISTENCY" {
+            return Some(Self::StyleConsistency);
+        }
+        None
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Nd30_2020 => "nd30-2020",
+            Self::Edu1989 => "edu-1989",
+            Self::VnLocale => "vn-locale",
+            Self::Typography => "typography",
+            Self::StyleConsistency => "style-consistency",
+        }
+    }
+}
+
 /// Ngữ vực của văn bản (Text Register / Domain)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Register {
     #[default]
-    General,        // Phổ thông
+    General, // Phổ thông
     Administrative, // Hành chính, Pháp lý (Miễn trừ kiểm tra Bằng-Trắc)
     Technical,      // Kỹ thuật, Khoa học (Chấp nhận chuỗi thuật ngữ chuyên ngành)
     Literary,       // Văn học, Tùy bút
     Journalism,     // Báo chí chính luận
+    Education,      // Giáo dục phổ thông (QĐ 1989/QĐ-BGDĐT, Điều 8–11)
 }
 
 impl Register {
@@ -52,6 +118,7 @@ impl Register {
             "tech" | "technical" => Register::Technical,
             "lit" | "literary" | "essay" => Register::Literary,
             "news" | "journalism" => Register::Journalism,
+            "edu" | "education" | "edu-1989" | "edu_1989" | "giaoduc" => Register::Education,
             _ => Register::General,
         }
     }
@@ -63,6 +130,7 @@ impl Register {
             Register::Technical => "technical",
             Register::Literary => "literary",
             Register::Journalism => "journalism",
+            Register::Education => "education",
         }
     }
 }
@@ -72,19 +140,19 @@ impl Register {
 #[serde(rename_all = "UPPERCASE")]
 #[repr(u8)]
 pub enum PosTag {
-    Noun,   // Danh từ (học sinh, bàn là, báo cáo)
-    Verb,   // Động từ (chạy, nghiên cứu, đòi hỏi, cho thấy)
-    Adj,    // Tính từ (đẹp, tối ưu, nhanh)
-    Adp,    // Giới từ (trong, ngoài, bằng, với, qua, theo, ở)
-    Adv,    // Phó từ (rất, quá, đang, sẽ, không, chưa)
-    Pron,   // Đại từ (tôi, nó, họ, chúng ta)
-    Cconj,  // Liên từ đẳng lập (và, nhưng, hoặc, song)
-    Sconj,  // Liên từ phụ thuộc (nếu, vì, mặc dù, tuy, để)
-    Part,   // Trợ từ / Tình thái từ (thì, mà, nhé, nhỉ, là, chính)
-    Num,    // Số từ (1, 10, một, hai)
-    Punct,  // Dấu câu (., ,, !, ?)
-    Sym,    // Ký hiệu ($, %, +)
-    Other,  // Từ chưa phân loại / OOV
+    Noun,  // Danh từ (học sinh, bàn là, báo cáo)
+    Verb,  // Động từ (chạy, nghiên cứu, đòi hỏi, cho thấy)
+    Adj,   // Tính từ (đẹp, tối ưu, nhanh)
+    Adp,   // Giới từ (trong, ngoài, bằng, với, qua, theo, ở)
+    Adv,   // Phó từ (rất, quá, đang, sẽ, không, chưa)
+    Pron,  // Đại từ (tôi, nó, họ, chúng ta)
+    Cconj, // Liên từ đẳng lập (và, nhưng, hoặc, song)
+    Sconj, // Liên từ phụ thuộc (nếu, vì, mặc dù, tuy, để)
+    Part,  // Trợ từ / Tình thái từ (thì, mà, nhé, nhỉ, là, chính)
+    Num,   // Số từ (1, 10, một, hai)
+    Punct, // Dấu câu (., ,, !, ?)
+    Sym,   // Ký hiệu ($, %, +)
+    Other, // Từ chưa phân loại / OOV
 }
 
 impl PosTag {
@@ -214,6 +282,10 @@ pub struct Finding {
     /// Dùng để đo đóng góp thực tế của từng tầng (không ảnh hưởng API cũ).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
+    /// Nguồn chuẩn của rule (NĐ 30, QĐ 1989, VN-locale, typography...).
+    /// Bảo toàn tương thích ngược: thiếu trường này được hiểu là rule phổ thông.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard: Option<RuleStandard>,
     pub matched_span: String,
     /// Trường gợi ý chung (bảo toàn tương thích ngược 100% cho các API/CLI hiện hành)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -251,6 +323,7 @@ impl Finding {
             rationale: rationale.into(),
             source: source.into(),
             stage: None,
+            standard: None,
             matched_span: matched_span.into(),
             suggestion: None,
             suggestion_note: None,
@@ -269,6 +342,12 @@ impl Finding {
     /// Gán tầng kỹ thuật sinh ra finding (regex / aho-corasick / pos / spellcheck).
     pub fn with_stage(mut self, stage: impl Into<String>) -> Self {
         self.stage = Some(stage.into());
+        self
+    }
+
+    /// Gán nguồn chuẩn (NĐ 30, QĐ 1989, VN-locale...) để UI/CLI gắn nhãn.
+    pub fn with_standard(mut self, standard: RuleStandard) -> Self {
+        self.standard = Some(standard);
         self
     }
 

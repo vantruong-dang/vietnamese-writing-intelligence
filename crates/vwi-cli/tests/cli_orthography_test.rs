@@ -7,6 +7,8 @@ fn test_cli_orthography_and_telex_rules() {
             "check",
             "--text",
             "Bộ Giáo Dục Và Đào Tạo đã gửi công văn dduowjc phê duyệt.",
+            "--register",
+            "administrative",
         ])
         .output()
         .expect("Không thể chạy lệnh vwi check");
